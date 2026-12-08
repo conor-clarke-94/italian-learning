@@ -103,7 +103,11 @@ input[type=range]{width:100%;accent-color:var(--terra)}
 .player{text-align:center;padding:26px 18px}
 .player .it{font-family:var(--serif);font-size:30px;font-weight:650;line-height:1.25;min-height:76px;display:flex;align-items:center;justify-content:center}
 .player .meta{font-size:13px;color:var(--muted);margin-top:10px}
-.pctl{display:flex;justify-content:center;gap:12px;margin-top:16px}
+.pctl{display:flex;justify-content:center;align-items:center;gap:8px;margin-top:16px}
+.player .en{color:var(--muted);margin-top:4px;min-height:24px}
+.secrow.tap{cursor:pointer}
+.secrow.tap:active{background:var(--terra-soft)}
+summary{cursor:pointer}
 .pctl .play{width:64px;height:64px;border-radius:50%;font-size:22px}
 .list{margin-top:12px}
 .li{display:flex;gap:10px;align-items:flex-start;padding:10px 6px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:8px}
@@ -583,7 +587,7 @@ Buon weekend! | Have a good weekend!
 
 <script>
 "use strict";
-const APP_VERSION = "v7 (11 Nov 2026)";
+const APP_VERSION = "v8 (8 Dec 2026)";
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -618,7 +622,9 @@ const DEFAULT_SETTINGS = {
   newPerDay: 15, newFrom: "all", dir: "en-it", autoplay: true, rate: 0.95,
   engine: "browser", voiceName: "", model: "claude-sonnet-5-5",
   lSet: "all", lRepeats: 3, lEcho: 1, lShow: "both", lShuffle: false, lLoop: true,
-  sSet: "learning", sHide: false, guided: true, lessonNew: 12, silentPlay: false, appMic: false, chatVoice: true
+  sSet: "learning", sHide: false, guided: true, lessonNew: 12, silentPlay: false, appMic: false, chatVoice: true,
+  recProvider: "google", recItVoice: "it-IT-Chirp3-HD-Aoede", recEnVoice: "en-GB-Chirp3-HD-Aoede", recOaVoice: "coral", recUse: true,
+  wSet: "", wContent: "it-en", wReps: 2, wPause: "normal", wShuffle: false, wRate: 1, wLoop: false
 };
 let S = { v: 1, ts: 0, cards: {}, stars: {}, custom: [], topics: [], explain: {}, settings: { ...DEFAULT_SETTINGS }, days: {}, newLog: {}, speak: {} };
 
@@ -736,6 +742,13 @@ function mediaMode(){
 function mediaIdleSoon(){ if (!silentEl) return; clearTimeout(silentTimer); silentTimer = setTimeout(() => { try { silentEl && silentEl.pause(); } catch(e){} }, 20000); }
 async function speak(text, rate){
   rate = rate || S.settings.rate;
+  walkPause();
+  if (S.settings.recUse && REC.have.has(clipKey("it", text))){
+    speaking = true;
+    try { if (await clipSpeak(text, rate)) return; }
+    catch(err){ if (err && err.code === "stopped") throw err; }
+    finally { speaking = false; }
+  }
   mediaMode();
   const e = engine();
   speaking = true;
@@ -750,8 +763,266 @@ async function speak(text, rate){
     else throw { code: "no_voice" };
   } finally { speaking = false; mediaIdleSoon(); }
 }
-function stopSpeech(){ try { tts && tts.stop(); } catch(e){} try { "speechSynthesis" in window && speechSynthesis.cancel(); } catch(e){} }
+function stopSpeech(){ clipStop(); try { tts && tts.stop(); } catch(e){} try { "speechSynthesis" in window && speechSynthesis.cancel(); } catch(e){} }
 function say(text, rate){ stopListen(); speak(text, rate).catch(e => { if (e && e.code === "no_voice") toast("No Italian voice available on this device"); }); }
+
+/* ---------- recorded voice: audio files made once by a text-to-speech service, kept on the phone ---------- */
+const REC = { db: null, have: new Set(), busy: false, stop: false, msg: "" };
+function idb(){
+  if (REC.db) return REC.db;
+  REC.db = new Promise((res, rej) => {
+    const r = indexedDB.open("frasi-audio", 1);
+    r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains("clips")) d.createObjectStore("clips"); if (!d.objectStoreNames.contains("tracks")) d.createObjectStore("tracks"); };
+    r.onsuccess = () => res(r.result); r.onerror = () => { REC.db = null; rej(r.error); };
+  });
+  return REC.db;
+}
+async function idbDo(store, mode, fn){
+  const d = await idb();
+  return new Promise((res, rej) => { const tx = d.transaction(store, mode), q = fn(tx.objectStore(store)); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
+}
+const idbGet = (s, k) => idbDo(s, "readonly", o => o.get(k));
+const idbPut = (s, k, v) => idbDo(s, "readwrite", o => o.put(v, k));
+const idbDel = (s, k) => idbDo(s, "readwrite", o => o.delete(k));
+const idbKeys = s => idbDo(s, "readonly", o => o.getAllKeys());
+const idbClear = s => idbDo(s, "readwrite", o => o.clear());
+function getRecKey(p){ try { return localStorage.getItem("frasi-" + p + "-key") || ""; } catch(e){ return ""; } }
+function setRecKey(p, k){ try { if (k) localStorage.setItem("frasi-" + p + "-key", k); else localStorage.removeItem("frasi-" + p + "-key"); } catch(e){} }
+function recVoice(lang){ const s = S.settings; return s.recProvider === "openai" ? s.recOaVoice : (lang === "it" ? s.recItVoice : s.recEnVoice); }
+function clipKey(lang, text){ return S.settings.recProvider + "|" + recVoice(lang) + "|" + lang + "|" + String(text).trim(); }
+async function loadRecIndex(){ try { REC.have = new Set(await idbKeys("clips")); } catch(e){ REC.have = new Set(); } }
+async function synth(lang, text){
+  const s = S.settings, prov = s.recProvider, key = getRecKey(prov);
+  if (!key) throw { code: "no_key" };
+  let r;
+  if (prov === "openai"){
+    r = await fetch("https://api.openai.com/v1/audio/speech", { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+      body: JSON.stringify({ model: "gpt-4o-mini-tts", voice: s.recOaVoice || "coral", input: text, response_format: "mp3",
+        instructions: lang === "it" ? "Speak natural, clear, standard Italian with a native Italian accent, at a calm everyday pace, like a friendly teacher." : "Speak clear, natural English at a calm everyday pace." }) });
+    if (!r.ok) throw await recErr(r);
+    return await r.blob();
+  }
+  const name = recVoice(lang), languageCode = name.split("-").slice(0, 2).join("-");
+  r = await fetch("https://texttospeech.googleapis.com/v1/text:synthesize?key=" + encodeURIComponent(key), { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ input: { text }, voice: { languageCode, name }, audioConfig: { audioEncoding: "MP3", sampleRateHertz: 24000 } }) });
+  if (!r.ok) throw await recErr(r);
+  const j = await r.json();
+  const bin = atob(j.audioContent || ""), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  if (!u8.length) throw { code: "error", msg: "The voice service sent back no audio" };
+  return new Blob([u8], { type: "audio/mpeg" });
+}
+async function recErr(r){
+  let m = ""; try { const j = await r.json(); m = (j.error && (j.error.message || j.error)) || ""; } catch(e){}
+  return { code: r.status === 401 || r.status === 403 ? "auth" : r.status === 429 ? "busy" : "error", status: r.status, msg: String(m).slice(0, 220) };
+}
+function recErrText(e){
+  if (!e) return "Something went wrong";
+  if (e.code === "no_key") return "Add your voice service key first (Ascolto → Recordings setup)";
+  if (e.code === "auth") return "The key was refused. " + (e.msg || "Check the key and that the Text-to-Speech API is turned on.");
+  if (e.code === "busy") return "The voice service is busy. Try again in a minute.";
+  if (e instanceof TypeError || e.name === "TypeError") return "No connection to the voice service. You need internet to make recordings (not to play them).";
+  return (e.msg || e.message || "Recording failed") + (e.status ? " (" + e.status + ")" : "");
+}
+/* Record every clip in `items` ([{lang, text}]) that isn't saved yet. */
+async function recordMissing(items, onProg){
+  const seen = new Set(), todo = [];
+  for (const x of items){ const k = clipKey(x.lang, x.text); if (!REC.have.has(k) && !seen.has(k)){ seen.add(k); todo.push({ ...x, k }); } }
+  if (!todo.length) return 0;
+  if (!getRecKey(S.settings.recProvider)) throw { code: "no_key" };
+  REC.stop = false;
+  let done = 0, fail = null, idx = 0;
+  const worker = async () => {
+    while (idx < todo.length && !REC.stop && !fail){
+      const it = todo[idx++];
+      for (let attempt = 0; ; attempt++){
+        try { const b = await synth(it.lang, it.text); await idbPut("clips", it.k, b); REC.have.add(it.k); break; }
+        catch(e){ if (e && e.code === "busy" && attempt < 4){ await sleep(1500 * (attempt + 1)); continue; } if (e && e.code !== "auth" && e.code !== "no_key" && attempt < 1){ await sleep(800); continue; } fail = e; return; }
+      }
+      done++; onProg && onProg(done, todo.length);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  if (fail) throw fail;
+  return done;
+}
+/* Play one saved clip (used by lessons, reviews and the phone-voice player when a recording exists). */
+const CLIP = { el: null, url: "", done: null };
+function clipStop(){ if (CLIP.done){ const d = CLIP.done; CLIP.done = null; try { CLIP.el.pause(); } catch(e){} d({ code: "stopped" }); } }
+async function clipSpeak(text, rate){
+  const blob = await idbGet("clips", clipKey("it", text));
+  if (!blob) return false;
+  clipStop();
+  if (!CLIP.el){ CLIP.el = new Audio(); CLIP.el.setAttribute("playsinline", ""); }
+  const el = CLIP.el;
+  if (CLIP.url) URL.revokeObjectURL(CLIP.url);
+  CLIP.url = URL.createObjectURL(blob);
+  el.src = CLIP.url;
+  try { el.preservesPitch = true; el.webkitPreservesPitch = true; } catch(e){}
+  el.defaultPlaybackRate = rate; el.playbackRate = rate;
+  return new Promise((res, rej) => {
+    let guard = null;
+    const fin = (ok, err) => { if (CLIP.done !== finStop) return; CLIP.done = null; clearTimeout(guard); el.onended = el.onerror = null; ok ? res(true) : rej(err); };
+    const finStop = err => fin(false, err);
+    CLIP.done = finStop;
+    el.onended = () => fin(true);
+    el.onerror = () => fin(false, { code: "error" });
+    guard = setTimeout(() => fin(true), 4000 + (text.length * 160) / Math.max(0.5, rate));
+    el.play().catch(() => fin(false, { code: "error" }));
+  });
+}
+
+/* ---------- walking player: builds one continuous audio file per set, plays with the screen locked ---------- */
+const WSR = 22050, PART_SECS = 15 * 60;
+const W = { el: null, url: "", track: null, blob: null, cur: -1, building: false, prog: "" };
+const WCONTENT = { "it": "Italian only", "it-en": "Italian, then English", "en-it": "English, then Italian (test yourself)" };
+const WPAUSE = { none: ["No pause", 0], short: ["Short pause", 0.7], normal: ["Pause to repeat it", 1.2], long: ["Long pause", 2] };
+function walkPause(){ try { W.el && !W.el.paused && W.el.pause(); } catch(e){} }
+function walkSetLabel(key){ const sp = { all: "All phrases", learning: "In progress", today: "Introduced today", hard: "Tricky ones", starred: "Starred" }; return sp[key] || key.replace(/\s*\(.*\)$/, ""); }
+function defaultWalkSet(){ const cu = currentUnit(); return cu ? cu.u : (SECTIONS[0] || "all"); }
+async function decodeClip(ctx, blob){
+  const buf = await blob.arrayBuffer();
+  const ab = await new Promise((res, rej) => { const p = ctx.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); });
+  const n = ab.length, out = new Float32Array(n);
+  for (let c = 0; c < ab.numberOfChannels; c++){ const d = ab.getChannelData(c); for (let i = 0; i < n; i++) out[i] += d[i] / ab.numberOfChannels; }
+  // trim leading/trailing near-silence so the pauses are even
+  let a = 0, b = n - 1; while (a < n && Math.abs(out[a]) < 0.004) a++; while (b > a && Math.abs(out[b]) < 0.004) b--;
+  return out.subarray(Math.max(0, a - Math.round(WSR * 0.03)), Math.min(n, b + Math.round(WSR * 0.08)));
+}
+function wavBlob(chunks, total){
+  const buf = new ArrayBuffer(44 + total * 2), d = new DataView(buf);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, "RIFF"); d.setUint32(4, 36 + total * 2, true); w(8, "WAVE"); w(12, "fmt "); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+  d.setUint32(24, WSR, true); d.setUint32(28, WSR * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, "data"); d.setUint32(40, total * 2, true);
+  let o = 44;
+  for (const c of chunks){
+    if (typeof c === "number"){ o += c * 2; continue; } // silence (buffer starts zeroed)
+    for (let i = 0; i < c.length; i++){ const v = Math.max(-1, Math.min(1, c[i])); d.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true); o += 2; }
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+function walkPlan(){
+  const s = S.settings, set = s.wSet || defaultWalkSet();
+  const seen = new Set(); let ps = setPhrases(set).filter(p => !seen.has(p.it) && seen.add(p.it));
+  if (s.wShuffle) ps = shuffle(ps);
+  const items = [];
+  for (const p of ps){ items.push({ lang: "it", text: p.it }); if (s.wContent !== "it" && p.en) items.push({ lang: "en", text: p.en }); }
+  return { set, ps, items };
+}
+async function buildWalk(onMsg){
+  const s = S.settings, { set, ps, items } = walkPlan();
+  if (!ps.length) throw { code: "empty" };
+  onMsg("Checking recordings…");
+  await recordMissing(items, (d, n) => onMsg(`Recording phrases ${d} of ${n} (needs internet, one time only)…`));
+  if (REC.stop) throw { code: "stopped" };
+  onMsg("Building your track…");
+  const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const ctx = new Ctx(1, 1, WSR);
+  const sec = x => Math.round(x * WSR);
+  const mult = (WPAUSE[s.wPause] || WPAUSE.normal)[1], reps = Math.max(1, s.wReps || 1);
+  const parts = []; let chunks = [], total = 0, marks = [];
+  const flush = () => { if (!marks.length) return; parts.push({ chunks, total, marks }); chunks = []; total = 0; marks = []; };
+  const add = c => { chunks.push(c); total += typeof c === "number" ? c : c.length; };
+  add(sec(0.8));
+  for (let i = 0; i < ps.length; i++){
+    const p = ps[i];
+    const itB = await idbGet("clips", clipKey("it", p.it)); if (!itB) continue;
+    const it = await decodeClip(ctx, itB), itDur = it.length / WSR;
+    const en = s.wContent !== "it" && p.en ? await decodeClip(ctx, await idbGet("clips", clipKey("en", p.en))).catch(() => null) : null;
+    if (total / WSR > PART_SECS) { add(sec(1)); flush(); add(sec(0.8)); }
+    marks.push({ t: total / WSR, id: p.id, it: p.it, en: p.en });
+    const itBlock = () => { for (let r = 0; r < reps; r++){ add(it); add(sec(mult ? Math.max(0.9, itDur * mult + 0.5) : 0.7)); } };
+    if (s.wContent === "en-it" && en){ add(en); add(sec(Math.max(2.5, itDur * 1.5 + 1))); itBlock(); }
+    else { itBlock(); if (en){ add(en); add(sec(1.1)); } }
+    add(sec(0.9));
+    if (i % 8 === 7){ onMsg(`Building your track… ${i + 1} of ${ps.length}`); await sleep(0); }
+  }
+  add(sec(1)); flush();
+  if (!parts.length) throw { code: "empty" };
+  const base = `${walkSetLabel(set)} · ${s.wContent === "it" ? "IT" : s.wContent === "it-en" ? "IT + EN" : "EN → IT"} · ${reps}×`;
+  const sig = [set, s.wContent, reps, s.wPause, s.wShuffle ? "shuf" + Date.now() : "", ps.length, s.recProvider, recVoice("it")].join("|");
+  const saved = [];
+  for (let i = 0; i < parts.length; i++){
+    const P = parts[i], name = base + (parts.length > 1 ? ` · part ${i + 1} of ${parts.length}` : "");
+    const rec = { id: sig + "|" + i, name, set, dur: P.total / WSR, marks: P.marks, made: Date.now(), blob: wavBlob(P.chunks, P.total) };
+    await idbPut("tracks", rec.id, rec); saved.push(rec);
+  }
+  return saved;
+}
+async function walkTracks(){ try { const ks = await idbKeys("tracks"); const out = []; for (const k of ks){ const t = await idbGet("tracks", k); if (t) out.push({ id: t.id, name: t.name, dur: t.dur, made: t.made, size: t.blob ? t.blob.size : 0 }); } return out.sort((a, b) => b.made - a.made); } catch(e){ return []; } }
+function fmtDur(x){ x = Math.max(0, Math.round(x)); return Math.floor(x / 60) + ":" + String(x % 60).padStart(2, "0"); }
+function walkEl(){
+  if (W.el) return W.el;
+  const el = W.el = document.createElement("audio");
+  el.setAttribute("playsinline", ""); el.preload = "auto"; el.style.display = "none";
+  document.body.appendChild(el);
+  try { el.preservesPitch = true; el.webkitPreservesPitch = true; } catch(e){}
+  el.addEventListener("timeupdate", walkTick);
+  el.addEventListener("play", () => { stopListen(); stopLs(); walkUi(); walkMedia(); });
+  el.addEventListener("pause", walkUi);
+  el.addEventListener("ended", () => { W.cur = -1; walkUi(); });
+  el.addEventListener("ratechange", () => { if (W.el.playbackRate !== S.settings.wRate && W.el.readyState) { W.el.playbackRate = S.settings.wRate; } });
+  const ms = navigator.mediaSession;
+  if (ms){
+    const h = (a, f) => { try { ms.setActionHandler(a, f); } catch(e){} };
+    h("play", () => el.play()); h("pause", () => el.pause());
+    h("previoustrack", () => walkJump(-1)); h("nexttrack", () => walkJump(1));
+    h("seekbackward", d => { el.currentTime = Math.max(0, el.currentTime - ((d && d.seekOffset) || 10)); });
+    h("seekforward", d => { el.currentTime = Math.min(el.duration || 0, el.currentTime + ((d && d.seekOffset) || 10)); });
+    h("seekto", d => { if (d && d.seekTime != null) el.currentTime = d.seekTime; });
+  }
+  return el;
+}
+async function walkLoad(id, autoplay){
+  const t = await idbGet("tracks", id); if (!t){ toast("That track is gone. Build it again."); return; }
+  const el = walkEl();
+  if (W.url) URL.revokeObjectURL(W.url);
+  W.track = { id: t.id, name: t.name, dur: t.dur, marks: t.marks, set: t.set }; W.blob = t.blob; W.cur = -1;
+  W.url = URL.createObjectURL(t.blob);
+  el.src = W.url; el.loop = !!S.settings.wLoop;
+  el.defaultPlaybackRate = S.settings.wRate; el.playbackRate = S.settings.wRate;
+  try { localStorage.setItem("frasi-walk-last", id); } catch(e){}
+  if (autoplay) el.play().then(() => { el.playbackRate = S.settings.wRate; }).catch(() => {});
+  walkMedia(); if (view === "ascolto") render();
+}
+function walkIdx(){ const m = W.track ? W.track.marks : [], t = W.el ? W.el.currentTime : 0; let i = -1; for (let k = 0; k < m.length; k++){ if (m[k].t <= t + 0.05) i = k; else break; } return i; }
+function walkJump(d){
+  if (!W.track || !W.el) return; const m = W.track.marks, i = walkIdx();
+  let j = i + d; if (d < 0 && i >= 0 && W.el.currentTime - m[i].t > 2) j = i;
+  j = Math.max(0, Math.min(m.length - 1, j)); W.el.currentTime = m[j].t + 0.01; walkTick();
+}
+function walkTick(){
+  const i = walkIdx();
+  if (i !== W.cur){ W.cur = i; walkMedia(); }
+  const bar = $("#wSeek"); if (bar && !bar._drag && W.el.duration) bar.value = String(W.el.currentTime / W.el.duration * 1000);
+  const tm = $("#wTime"); if (tm && W.el) tm.textContent = fmtDur(W.el.currentTime) + " / " + fmtDur(W.el.duration || (W.track && W.track.dur) || 0);
+  walkUiPhrase();
+  const ms = navigator.mediaSession; if (ms && ms.setPositionState && W.el.duration){ try { ms.setPositionState({ duration: W.el.duration, playbackRate: W.el.playbackRate || 1, position: Math.min(W.el.currentTime, W.el.duration) }); } catch(e){} }
+}
+function walkMedia(){
+  const ms = navigator.mediaSession; if (!ms || !W.track) return;
+  const m = W.track.marks[Math.max(0, W.cur)];
+  try { ms.metadata = new MediaMetadata({ title: m ? m.it : W.track.name, artist: m && S.settings.wContent !== "it" ? m.en : "Italian Learning", album: W.track.name, artwork: [{ src: "icon-512.png", sizes: "512x512", type: "image/png" }, { src: "icon-192.png", sizes: "192x192", type: "image/png" }] }); } catch(e){}
+  try { ms.playbackState = W.el && !W.el.paused ? "playing" : "paused"; } catch(e){}
+}
+function walkUiPhrase(){
+  const a = $("#wIt"); if (!a) return;
+  const m = W.track && W.track.marks[Math.max(0, W.cur)];
+  a.textContent = m ? m.it : (W.track ? "▶ Press play" : "Build a track below");
+  $("#wEn").textContent = m ? m.en : "";
+  $("#wMeta").textContent = W.track ? `${W.track.name} · phrase ${Math.max(1, W.cur + 1)} of ${W.track.marks.length}` : "";
+}
+function walkUi(){
+  const b = $("#wPlay"); if (b) b.textContent = W.el && !W.el.paused ? "⏸" : "▶";
+  walkUiPhrase(); walkMedia();
+}
+async function walkShare(){
+  if (!W.blob || !W.track){ toast("Load a track first"); return; }
+  const fname = ("Italiano " + W.track.name).replace(/→/g, "to").replace(/[·+]/g, " ").replace(/[^\p{L}\p{N} ._-]/gu, "").replace(/\s+/g, " ").trim() + ".wav";
+  const file = new File([W.blob], fname, { type: "audio/wav" });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })){ await navigator.share({ files: [file], title: fname }); return; } } catch(e){ if (e && e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = fname; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
 
 /* ---------- dictation (speech in) ---------- */
 let dict = null, dictState = "idle", dictH = null, dictDenied = false;
@@ -966,7 +1237,7 @@ function renderHome(v){
   </div>
   <h3>Your course</h3>
   <div class="card" style="padding:6px 16px">${cc.map}</div>
-  <p class="small muted">One section at a time: about ${S.settings.lessonNew} new phrases a day, then a unit test day before moving on.</p>`
+  <p class="small muted">One section at a time: about ${S.settings.lessonNew} new phrases a day, then a unit test day. Tap any section to make it your next lesson.</p>`
   : `<div class="card" style="margin-top:16px">
     <h3 style="margin-top:0">Free study</h3>
     <p class="small muted" style="margin-top:0">The guided course is off. Turn it on in Settings to get a planned 30-minute lesson every day.</p>
@@ -1246,11 +1517,175 @@ function updatePlayer(){
   $("#pPlay").textContent = L.playing ? "⏸" : "▶";
   $$(".li", $("#lList")).forEach(el => el.classList.toggle("cur", +el.dataset.i === L.i));
 }
+function walkHtml(){
+  const s = S.settings, prov = s.recProvider, key = getRecKey(prov);
+  const wset = s.wSet || defaultWalkSet();
+  const u = uniquePhrases();
+  const itN = u.filter(p => REC.have.has(clipKey("it", p.it))).length;
+  const enN = u.filter(p => p.en && REC.have.has(clipKey("en", p.en))).length;
+  const enT = u.filter(p => p.en).length;
+  const rates = [[0.75,"Slow"],[0.85,"A bit slow"],[1,"Normal"],[1.15,"Fast"]];
+  const gVoices = [["it-IT-Chirp3-HD-Aoede","Aoede (woman)"],["it-IT-Chirp3-HD-Kore","Kore (woman)"],["it-IT-Chirp3-HD-Leda","Leda (woman)"],["it-IT-Chirp3-HD-Charon","Charon (man)"],["it-IT-Chirp3-HD-Puck","Puck (man)"],["it-IT-Chirp3-HD-Orus","Orus (man)"]];
+  const gEn = [["en-GB-Chirp3-HD-Aoede","British, woman"],["en-GB-Chirp3-HD-Charon","British, man"],["en-AU-Chirp3-HD-Aoede","Australian, woman"],["en-AU-Chirp3-HD-Charon","Australian, man"],["en-US-Chirp3-HD-Aoede","American, woman"]];
+  const oVoices = ["coral","alloy","ash","ballad","echo","fable","nova","onyx","sage","shimmer","verse"];
+  const opt = (arr, cur) => { const has = arr.some(([v]) => v === cur); return (has ? "" : `<option value="${esc(cur)}" selected>${esc(cur)}</option>`) + arr.map(([v, l]) => `<option value="${esc(v)}" ${v===cur?"selected":""}>${esc(l)}</option>`).join(""); };
+  const ready = itN > 0 || !!key;
+  return `
+  <div class="card player" id="wPlayer">
+    <div class="small muted" style="margin-bottom:6px">🚶 Walk mode · works offline and with the screen locked</div>
+    <div class="it" id="wIt"></div>
+    <div class="en" id="wEn"></div>
+    <input type="range" id="wSeek" min="0" max="1000" value="0" style="margin-top:12px" ${W.track ? "" : "disabled"}>
+    <div class="small muted" id="wTime" style="text-align:right">0:00 / ${fmtDur(W.track ? W.track.dur : 0)}</div>
+    <div class="pctl">
+      <button class="btn icon" id="wPrev" title="Previous phrase">⏮</button>
+      <button class="btn icon" id="wBack" title="Back 10 seconds">↺</button>
+      <button class="btn primary play" id="wPlay" ${W.track ? "" : "disabled"}>▶</button>
+      <button class="btn icon" id="wFwd" title="Forward 10 seconds">↻</button>
+      <button class="btn icon" id="wNext" title="Next phrase">⏭</button>
+    </div>
+    <div class="row" style="justify-content:center;margin-top:12px;gap:6px">${rates.map(([r, l]) => `<button class="btn sm ${s.wRate===r?"primary":""}" data-wrate="${r}">${l}</button>`).join("")}</div>
+    <div class="row" style="justify-content:center;margin-top:10px">
+      <label class="chk"><input type="checkbox" id="wLoop" ${s.wLoop?"checked":""}> Loop</label>
+      <button class="btn sm" id="wShare" ${W.track ? "" : "disabled"}>⤓ Save as audio file</button>
+    </div>
+    <div class="meta" id="wMeta"></div>
+  </div>
+
+  <h3>Make a track</h3>
+  <div class="card">
+    <div class="controls">
+      <label class="f">Phrases<select id="wSet">${setOptions(wset)}</select></label>
+      <label class="f">What you hear
+        <select id="wContent">${Object.entries(WCONTENT).map(([k, l]) => `<option value="${k}" ${s.wContent===k?"selected":""}>${l}</option>`).join("")}</select></label>
+      <label class="f">Italian said
+        <select id="wReps">${[1,2,3].map(n => `<option value="${n}" ${s.wReps===n?"selected":""}>${n === 1 ? "Once" : n === 2 ? "Twice" : "3 times"}</option>`).join("")}</select></label>
+      <label class="f">Gap after the Italian
+        <select id="wPause">${Object.entries(WPAUSE).map(([k, [l]]) => `<option value="${k}" ${s.wPause===k?"selected":""}>${l}</option>`).join("")}</select></label>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label class="chk"><input type="checkbox" id="wShuf" ${s.wShuffle?"checked":""}> Shuffle</label>
+      <span class="spacer"></span>
+      <button class="btn primary" id="wBuild" ${W.building || !ready ? "disabled" : ""}>${W.building ? "Working…" : "🎧 Make track"}</button>
+      ${W.building ? `<button class="btn sm" id="wStop">Stop</button>` : ""}
+    </div>
+    <p class="small muted" id="wProg" style="margin:10px 0 0">${esc(W.prog || (ready ? "Speed and loop change while it plays. Everything else is baked into the track, so make a new one to change it." : "Set up recordings below first."))}</p>
+    <div id="wList" style="margin-top:8px"></div>
+  </div>
+
+  <h3>Recordings setup</h3>
+  <div class="card">
+    <details ${key ? "" : "open"}>
+      <summary><b>${itN ? `✓ ${itN} of ${u.length} Italian and ${enN} of ${enT} English phrases recorded` : "Not set up yet"}</b> <span class="small muted">(tap for settings)</span></summary>
+      <p class="small muted">Each phrase is recorded once by a natural-sounding voice service and saved on this phone. Playback never needs internet. Recorded phrases are also used in lessons and reviews, so they play in silent mode too.</p>
+      <label class="f">Voice service
+        <select id="rProv">
+          <option value="google" ${prov==="google"?"selected":""}>Google Cloud (native Italian voices, free at this size) · recommended</option>
+          <option value="openai" ${prov==="openai"?"selected":""}>OpenAI (easy setup, but this voice service shuts down on 6 Jan 2027)</option>
+        </select></label>
+      <div class="row" style="margin-top:10px"><input type="password" id="rKey" placeholder="${key ? "••••••••••••" : prov === "google" ? "Google API key (AIza...)" : "OpenAI key (sk-...)"}" style="flex:1;min-width:180px" autocomplete="off"><button class="btn sm primary" id="rKeySave">Save key</button>${key ? `<button class="btn sm" id="rKeyDel">Remove</button>` : ""}</div>
+      <div class="controls" style="margin-top:12px">
+        ${prov === "google" ? `<label class="f">Italian voice<select id="rIt">${opt(gVoices, s.recItVoice)}</select></label>
+        <label class="f">English voice<select id="rEn">${opt(gEn, s.recEnVoice)}</select></label>`
+        : `<label class="f">Voice<select id="rOa">${opt(oVoices.map(x => [x, x]), s.recOaVoice)}</select></label>`}
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn sm" id="rTry" ${key ? "" : "disabled"}>🔊 Try this voice</button>
+        <button class="btn sm" id="rAll" ${key && !W.building ? "" : "disabled"}>⬇︎ Record all phrases now</button>
+        <span class="spacer"></span>
+        <button class="btn sm ghost" id="rDel">Delete recordings</button>
+      </div>
+      <label class="chk" style="margin-top:12px"><input type="checkbox" id="rUse" ${s.recUse?"checked":""}> <span>Use recordings in lessons and reviews when available</span></label>
+      <p class="small muted" style="margin:10px 0 0">${prov === "google"
+        ? `Get a Google key: console.cloud.google.com → create a project → search “Cloud Text-to-Speech API” → Enable (it asks for billing; the first 1 million characters a month are free and all your phrases are about 25,000) → APIs &amp; Services → Credentials → Create credentials → API key. Restrict the key to the Text-to-Speech API and to the website conor-clarke-94.github.io/*. Changing a voice means re-recording.`
+        : `Get a key at platform.openai.com → API keys, and add a few dollars of credit. Record everything before 6 Jan 2027, when OpenAI turns this off. Your saved recordings keep working after that.`}</p>
+    </details>
+  </div>
+  <h3>Quick listen (phone voice, screen on)</h3>`;
+}
+async function walkListHtml(){
+  const box = $("#wList"); if (!box) return;
+  const ts = await walkTracks();
+  if (!$("#wList")) return;
+  box.innerHTML = ts.length ? ts.map(t => `<div class="lib-item" style="align-items:center"><button class="btn sm ${W.track && W.track.id===t.id ? "primary" : ""}" data-wload="${esc(t.id)}">▶</button><div class="t"><div class="i" style="font-size:15px">${esc(t.name)}</div><div class="e small">${fmtDur(t.dur)} · ${(t.size / 1048576).toFixed(0)} MB</div></div><button class="btn sm ghost" data-wdel="${esc(t.id)}" title="Delete">🗑</button></div>`).join("")
+    : `<p class="small muted" style="margin:0">Your tracks will appear here.</p>`;
+  $$("[data-wload]", box).forEach(b => b.onclick = () => walkLoad(b.dataset.wload, true));
+  $$("[data-wdel]", box).forEach(b => b.onclick = async () => { await idbDel("tracks", b.dataset.wdel); if (W.track && W.track.id === b.dataset.wdel){ walkPause(); W.track = null; W.blob = null; } render(); });
+}
+function wireWalk(v){
+  const s = S.settings, el = () => walkEl();
+  const sv = (k, val, rerender) => { S.settings[k] = val; save(); if (rerender) render(); };
+  $("#wPlay").onclick = () => { const e = el(); if (!W.track) return; if (e.paused){ e.playbackRate = s.wRate; e.play().catch(() => toast("Couldn't start playback")); } else e.pause(); };
+  $("#wPrev").onclick = () => walkJump(-1);
+  $("#wNext").onclick = () => walkJump(1);
+  $("#wBack").onclick = () => { if (W.el) W.el.currentTime = Math.max(0, W.el.currentTime - 10); };
+  $("#wFwd").onclick = () => { if (W.el) W.el.currentTime = Math.min(W.el.duration || 0, W.el.currentTime + 10); };
+  const sk = $("#wSeek");
+  sk.oninput = () => { sk._drag = true; if (W.el && W.el.duration) $("#wTime").textContent = fmtDur(sk.value / 1000 * W.el.duration) + " / " + fmtDur(W.el.duration); };
+  sk.onchange = () => { sk._drag = false; if (W.el && W.el.duration) W.el.currentTime = sk.value / 1000 * W.el.duration; };
+  $$("[data-wrate]", v).forEach(b => b.onclick = () => { const r = +b.dataset.wrate; S.settings.wRate = r; save(); if (W.el){ W.el.defaultPlaybackRate = r; W.el.playbackRate = r; } $$("[data-wrate]", v).forEach(x => x.classList.toggle("primary", +x.dataset.wrate === r)); });
+  $("#wLoop").onchange = e => { sv("wLoop", e.target.checked); if (W.el) W.el.loop = e.target.checked; };
+  $("#wShare").onclick = walkShare;
+  $("#wSet").onchange = e => sv("wSet", e.target.value);
+  $("#wContent").onchange = e => sv("wContent", e.target.value);
+  $("#wReps").onchange = e => sv("wReps", +e.target.value);
+  $("#wPause").onchange = e => sv("wPause", e.target.value);
+  $("#wShuf").onchange = e => sv("wShuffle", e.target.checked);
+  const prog = m => { W.prog = m; const p = $("#wProg"); if (p) p.textContent = m; };
+  $("#wBuild").onclick = async () => {
+    if (W.building) return;
+    if (!s.wSet) { S.settings.wSet = defaultWalkSet(); save(); }
+    W.building = true; W.prog = ""; render();
+    try {
+      const saved = await buildWalk(prog);
+      W.prog = saved.length > 1 ? `Done: ${saved.length} parts (long sets are split into 15-minute parts).` : "Done. Press play, lock your phone and go for a walk.";
+      W.building = false;
+      await walkLoad(saved[0].id, false);
+    } catch(e){
+      W.building = false;
+      W.prog = e && e.code === "empty" ? "No phrases in that set yet. Pick a section." : e && e.code === "stopped" ? "Stopped. What was recorded so far is saved." : (e && e.name === "QuotaExceededError") ? "The phone is out of storage space for tracks. Delete some old tracks." : recErrText(e);
+    }
+    render();
+  };
+  if ($("#wStop")) $("#wStop").onclick = () => { REC.stop = true; prog("Stopping…"); };
+  // setup
+  $("#rProv").onchange = e => sv("recProvider", e.target.value, true);
+  $("#rKeySave").onclick = () => { const k = $("#rKey").value.trim(); if (!k){ toast("Paste your key first"); return; } setRecKey(s.recProvider, k); toast("Key saved on this phone"); render(); };
+  if ($("#rKeyDel")) $("#rKeyDel").onclick = () => { setRecKey(s.recProvider, ""); toast("Key removed"); render(); };
+  if ($("#rIt")) $("#rIt").onchange = e => sv("recItVoice", e.target.value, true);
+  if ($("#rEn")) $("#rEn").onchange = e => sv("recEnVoice", e.target.value, true);
+  if ($("#rOa")) $("#rOa").onchange = e => sv("recOaVoice", e.target.value, true);
+  $("#rUse").onchange = e => sv("recUse", e.target.checked);
+  $("#rTry").onclick = async () => {
+    const b = $("#rTry"); b.disabled = true; b.textContent = "Recording…";
+    const text = "Ciao Conor! Andiamo a fare una passeggiata con Bruno?";
+    try { await recordMissing([{ lang: "it", text }]); await clipSpeak(text, 1); }
+    catch(e){ toast(recErrText(e)); }
+    b.disabled = false; b.textContent = "🔊 Try this voice";
+  };
+  $("#rAll").onclick = async () => {
+    const items = []; for (const p of uniquePhrases()){ items.push({ lang: "it", text: p.it }); if (p.en) items.push({ lang: "en", text: p.en }); }
+    W.building = true; render();
+    try { const n = await recordMissing(items, (d, t) => prog(`Recording ${d} of ${t}… (keep the app open)`)); W.prog = REC.stop ? "Stopped. What was recorded so far is saved." : n ? `Recorded ${n} clips. All set for offline.` : "Everything is already recorded."; }
+    catch(e){ W.prog = recErrText(e); }
+    W.building = false; render();
+  };
+  $("#rDel").onclick = () => {
+    const b = $("#rDel");
+    if (!b._sure){ b._sure = true; b.textContent = "Tap again to delete all recordings and tracks"; b.classList.add("rec"); return; }
+    walkPause(); W.track = null; W.blob = null;
+    Promise.all([idbClear("clips"), idbClear("tracks")]).then(() => { REC.have = new Set(); toast("Recordings deleted"); render(); });
+  };
+  walkListHtml();
+  walkTick && W.el && walkTick();
+  walkUi();
+}
 function renderListen(v){
   const s = S.settings, list = listenList();
   v.innerHTML = `
   <h2>Ascolto</h2>
-  <p class="sub">Hear the Italian on repeat. <b>Repeat each phrase out loud in the pause</b> (shadowing).</p>
+  <p class="sub">Listen and <b>repeat each phrase out loud in the pause</b> (shadowing).</p>
+  ${walkHtml()}
   <div class="card">
     <div class="controls">
       <label class="f">Phrases<select id="lSet">${setOptions(s.lSet)}</select></label>
@@ -1294,7 +1729,7 @@ function renderListen(v){
   $("#pPrev").onclick = () => jump(L.i - 1);
   $("#pNext").onclick = () => jump(L.i + 1);
   $$(".li", v).forEach(el => el.onclick = () => { const i = +el.dataset.i; L.i = i; L.rep = 0; L.token++; stopSpeech(); playLoop(); });
-  updatePlayer();
+  updatePlayer();  wireWalk(v);
 }
 
 /* ---------- SPEAK ---------- */
@@ -1665,6 +2100,15 @@ function units(){ const order = UNIT_ORDER.filter(u => SECTIONS.includes(u)); fo
 function unitPhrases(u){ const seen = new Set(); return allPhrases().filter(p => p.sec === u && !seen.has(p.id) && seen.add(p.id)); }
 function currentUnit(){
   const c = courseState();
+  if (c.focus){
+    const ps = unitPhrases(c.focus);
+    if (ps.length && units().includes(c.focus)) return { u: c.focus, mode: ps.some(p => !S.cards[p.id]) ? "new" : "check", ps, chosen: true };
+    c.focus = null;
+  }
+  return nextInOrder();
+}
+function nextInOrder(){
+  const c = courseState();
   for (const u of units()){
     const ps = unitPhrases(u); if (!ps.length) continue;
     if (ps.some(p => !S.cards[p.id])) return { u, mode: "new", ps };
@@ -1761,7 +2205,7 @@ function finishLesson(){
   stopLs();
   const mins = Math.max(1, Math.round((Date.now() - ss.started) / 60000));
   if (ss.kind === "mini") c.lastMini = today();
-  else { c.lastDone = today(); if (ss.mode === "check" && ss.unit) c.checked[ss.unit] = true; c.day++; }
+  else { c.lastDone = today(); if (ss.mode === "check" && ss.unit){ c.checked[ss.unit] = true; if (c.focus === ss.unit) c.focus = null; } c.day++; }
   c.history.push({ date: today(), day: ss.day, unit: ss.unit, mode: ss.kind === "mini" ? "mini" : ss.mode, mins });
   if (c.history.length > 300) c.history = c.history.slice(-300);
   S.days[today()] = (S.days[today()] || 0) + 1;
@@ -1945,6 +2389,25 @@ function lsMission(body, st, ss){
   $$("[data-say]", body).forEach(b => b.onclick = () => { const p = byId(b.dataset.say); if (p) say(p.it); });
   $("#lsFinish").onclick = finishLesson;
 }
+/* Pick which section the next lesson uses ("" = carry on in course order). */
+function chooseUnit(u){
+  const c = courseState(), cur = currentUnit();
+  if (cur && cur.u === u && (!!c.focus === !!u)) return;
+  if (c.session && c.session.kind !== "mini" && c.session.unit !== (u || (nextInOrder() || {}).u)){
+    if (!confirm("Switch section? The lesson in progress will be dropped. Phrases you've already met stay in your reviews.")){ render(); return; }
+    c.session = null;
+  }
+  c.focus = u || null;
+  save(); render();
+  const nu = currentUnit();
+  toast(nu ? (c.lastDone === today() ? "Tomorrow's lesson: " : "Next lesson: ") + nu.u.replace(/\s*\(.*\)$/, "") + (nu.mode === "check" ? " (unit test)" : "") : "Back to the course order");
+}
+function unitPicker(cu){
+  const c = courseState(), def = nextInOrder();
+  const opts = units().filter(u => unitPhrases(u).length).map(u => { const st = unitStatus(u); const tag = st.done ? " ✅" : st.intro === st.total ? " (test due)" : st.intro ? ` (${st.intro}/${st.total})` : ""; return `<option value="${esc(u)}" ${c.focus === u ? "selected" : ""}>${esc(u)}${tag}</option>`; }).join("");
+  return `<label class="f" style="margin:0 0 12px">Section
+    <select id="unitPick"><option value="" ${c.focus ? "" : "selected"}>Next in course order${def ? ": " + esc(def.u) : ""}</option>${opts}</select></label>`;
+}
 function courseCard(){
   const c = courseState(), ss = c.session, cu = currentUnit(), us = units();
   const done = c.lastDone === today();
@@ -1953,15 +2416,18 @@ function courseCard(){
     const j = c.justDone;
     main = `<div class="center" style="padding:6px 0 4px"><div style="font-size:42px">🎉</div>
       <h2 style="margin:4px 0">${j.kind === "mini" ? "Reviews done!" : `Day ${j.day} complete!`}</h2>
-      <p class="sub" style="margin:0 0 6px">${j.mins} minutes. ${j.kind === "mini" ? "Your reviews are on track. The full lesson is still waiting when you have time." : `Day ${j.day + 1} unlocks tomorrow.`}</p></div>`;
+      <p class="sub" style="margin:0 0 6px">${j.mins} minutes. ${j.kind === "mini" ? "Your reviews are on track. The full lesson is still waiting when you have time." : `Day ${j.day + 1} unlocks tomorrow.`}</p></div>
+      ${j.kind === "mini" ? "" : `<div class="small muted" style="margin:8px 0 4px">Tomorrow's section</div>${unitPicker(cu)}`}`;
   } else if (done){
-    main = `<div class="center"><div style="font-size:34px">✅</div><h2 style="margin:4px 0">Today's lesson is done</h2><p class="sub" style="margin:0">Day ${c.day} unlocks tomorrow. Practise with Silvia tonight!</p></div>`;
+    main = `<div class="center"><div style="font-size:34px">✅</div><h2 style="margin:4px 0">Today's lesson is done</h2><p class="sub" style="margin:0 0 12px">Day ${c.day} unlocks tomorrow. Practise with Silvia tonight!</p></div>
+      <div class="small muted" style="margin-bottom:4px">Tomorrow's section</div>${unitPicker(cu)}`;
   } else if (ss){
     const st = ss.steps[ss.i];
     main = `<div class="small muted">${ss.kind === "mini" ? "Busy-day review" : `Day ${ss.day}`}${ss.unit ? " · " + esc(ss.unit) : ""}</div>
       <h2 style="margin:4px 0 2px">Pick up where you left off</h2>
       <p class="sub">Step ${ss.i + 1} of ${ss.steps.length}: ${st ? STEP_NAMES[st.k] : ""}</p>
-      <button class="btn primary big" id="lessonGo" style="width:100%">▶ Continue lesson</button>`;
+      <button class="btn primary big" id="lessonGo" style="width:100%">▶ Continue lesson</button>
+      ${ss.kind !== "mini" ? `<details style="margin-top:12px"><summary class="small muted">Switch to a different section</summary><div style="margin-top:8px">${unitPicker(cu)}</div></details>` : ""}`;
   } else {
     const preview = buildSession("full");
     const kindTxt = !cu ? "Course complete: mixed practice of everything" : cu.mode === "check" ? `Unit test: ${esc(cu.u)}` : `${esc(cu.u)} · ${preview.newIds.length} new phrases`;
@@ -1969,6 +2435,7 @@ function courseCard(){
     main = `<div class="small muted">Day ${c.day}${cu ? ` · Unit ${us.indexOf(cu.u) + 1} of ${us.length}` : ""}</div>
       <h2 style="margin:4px 0 2px">Today's lesson</h2>
       <p class="sub">${kindTxt}. About ${sessionMins(preview)} minutes.</p>
+      ${unitPicker(cu)}
       <ol class="small" style="padding-left:20px;margin:0 0 14px;color:var(--muted)">${preview.steps.map(s => `<li>${STEP_NAMES[s.k]}${s.k === "review" ? ` (${s.ids.length})` : ""}</li>`).join("")}</ol>
       <button class="btn primary big" id="lessonGo" style="width:100%">▶ Start today's lesson</button>
       ${dueN ? `<p class="center small" style="margin:10px 0 0"><a href="#oggi" id="miniGo" class="muted">Busy day? Do just the reviews (${dueN}, about ${Math.max(2, Math.round(dueN * 0.25))} min). Your next lesson stays locked until you finish a full one.</a></p>` : ""}`;
@@ -1976,12 +2443,14 @@ function courseCard(){
   const map = us.map((u, i) => {
     const s = unitStatus(u); if (!s.total) return "";
     const isCur = cu && cu.u === u;
-    const icon = s.done ? "✅" : isCur ? "▶️" : s.intro ? "◐" : "🔒";
-    return `<div class="secrow"><div><div>${icon} ${esc(u)}</div><div class="bar"><i style="width:${Math.round(100 * s.learned / s.total)}%"></i></div></div><div class="small muted" style="text-align:right">${s.learned}/${s.total}</div></div>`;
+    const icon = isCur ? "▶️" : s.done ? "✅" : s.intro ? "◐" : "○";
+    return `<div class="secrow tap" data-unit="${esc(u)}"><div><div>${icon} ${esc(u)}</div><div class="bar"><i style="width:${Math.round(100 * s.learned / s.total)}%"></i></div></div><div class="small muted" style="text-align:right">${s.learned}/${s.total}</div></div>`;
   }).join("");
   return { main, map };
 }
 function wireCourseCard(v){
+  if ($("#unitPick", v)) $("#unitPick", v).onchange = e => chooseUnit(e.target.value);
+  $$("[data-unit]", v).forEach(r => r.onclick = () => chooseUnit(r.dataset.unit));
   if ($("#lessonGo", v)) $("#lessonGo", v).onclick = () => startLesson(courseState().session ? courseState().session.kind : "full");
   if ($("#miniGo", v)) $("#miniGo", v).onclick = e => { e.preventDefault(); startLesson("mini"); };
 }
@@ -1995,6 +2464,7 @@ pickVoice();
 setSync("ok");
 { const r = makeRecognizer(); if (r) wireDictation(r); }
 route();
+loadRecIndex().then(() => { let last = ""; try { last = localStorage.getItem("frasi-walk-last") || ""; } catch(e){} if (last) walkLoad(last, false).catch(() => {}); else if (view === "ascolto") render(); });
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e){}
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
