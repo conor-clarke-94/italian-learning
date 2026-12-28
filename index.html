@@ -927,7 +927,7 @@ C'era tanto traffico. | There was lots of traffic.
 
 <script>
 "use strict";
-const APP_VERSION = "v11 (29 Dec 2026)";
+const APP_VERSION = "v12 (29 Dec 2026)";
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1234,8 +1234,8 @@ const W = { el: null, url: "", track: null, blob: null, cur: -1, building: false
 const WCONTENT = { "it": "Italian only", "it-en": "Italian, then English", "en-it": "English, then Italian (test yourself)" };
 const WPAUSE = { none: ["No pause", 0], short: ["Short pause", 0.7], normal: ["Pause to repeat it", 1.2], long: ["Long pause", 2] };
 function walkPause(){ try { W.el && !W.el.paused && W.el.pause(); } catch(e){} }
-function walkSetLabel(key){ const sp = { all: "All phrases", learning: "In progress", today: "Introduced today", hard: "Tricky ones", starred: "Starred" }; return sp[key] || key.replace(/\s*\(.*\)$/, ""); }
-function defaultWalkSet(){ const cu = currentUnit(); return cu ? cu.u : (SECTIONS[0] || "all"); }
+function walkSetLabel(key){ const sp = { all: "All phrases", learning: "In progress", shadow: "Shadowing: last 2 weeks", today: "Introduced today", hard: "Tricky ones", starred: "Starred" }; return sp[key] || key.replace(/\s*\(.*\)$/, ""); }
+function defaultWalkSet(){ const cu = currentUnit(); return cu ? (ISLAND_OF[cu.u] ? ISLAND_OF[cu.u].sec : cu.u) : (SECTIONS[0] || "all"); }
 async function decodeClip(ctx, blob){
   const buf = await blob.arrayBuffer();
   const ab = await new Promise((res, rej) => { const p = ctx.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); });
@@ -1519,7 +1519,7 @@ function streak(){
 
 /* ---------- sets (listen / speak) ---------- */
 function setOptions(sel){
-  const special = [["all","All phrases"],["learning","In progress (learning)"],["today","Introduced today"],["hard","Tricky ones"],["starred","★ Starred"]];
+  const special = [["all","All phrases"],["learning","In progress (learning)"],["shadow","Shadowing: last 2 weeks"],["today","Introduced today"],["hard","Tricky ones"],["starred","★ Starred"]];
   return special.map(([v,l]) => `<option value="${v}" ${sel===v?"selected":""}>${l}</option>`).join("") +
     `<optgroup label="Sections">` + sectionsAll().map(s => `<option value="${esc(s)}" ${sel===s?"selected":""}>${esc(s)}</option>`).join("") + `</optgroup>`;
 }
@@ -1529,6 +1529,11 @@ function setPhrases(key){
   switch (key){
     case "all": return all;
     case "learning": return u.filter(p => { const c = S.cards[p.id]; return c && (c.s !== "review" || c.ivl < 7); });
+    case "shadow": { // new phrases and patterns from the last 14 days, newest first
+      const from = new Date(); from.setDate(from.getDate() - 14); const f = today(from);
+      const ids = new Set(PATTERNS.filter((p, i) => patCount(i) || p === nextPattern()).slice(0, 4).flatMap(p => p.items.map(x => x.id)));
+      const recent = u.filter(p => { const c = S.cards[p.id]; return c && c.intro && c.intro >= f; }).sort((a, b) => S.cards[a.id].intro < S.cards[b.id].intro ? 1 : -1);
+      return [...recent.slice(0, 60), ...u.filter(p => ids.has(p.id) && !recent.includes(p))]; }
     case "today": return u.filter(p => { const c = S.cards[p.id]; return c && c.intro === today(); });
     case "hard": return u.filter(p => { const c = S.cards[p.id]; return c && (c.lap > 0 || c.ease < 2.3); });
     case "starred": return u.filter(p => S.stars[p.id]);
@@ -1544,7 +1549,7 @@ function route(){
   view = VIEWS.includes(h) ? h : "oggi";
   $$("#nav a").forEach(a => a.classList.toggle("on", a.dataset.v === (view === "lezione" ? "oggi" : view)));
   if (view !== "ripasso") dictH = null;
-  if (view !== "lezione"){ stopLs(); C.inLesson = false; }
+  if (view !== "lezione"){ if (shTok) { shTok++; } stopLs(); C.inLesson = false; }
   render();
   window.scrollTo(0, 0);
 }
@@ -1592,11 +1597,12 @@ function renderHome(v){
     <button class="btn" data-go="ripasso">🧠 Reviews${due ? " (" + due + ")" : ""}</button>
     <button class="btn" data-go="ascolto">🎧 Listen on repeat</button>
     <button class="btn" data-go="parla">🎙️ Speak</button>
+    <button class="btn" id="shadowGo">🎧 Shadow on a walk</button>
     <button class="btn" id="swapGo">🔁 Change the sentence</button>
   </div>
   <h3>Your course</h3>
   <div class="card" style="padding:6px 16px">${cc.map}</div>
-  <p class="small muted">About 15 minutes: reviews, ${S.settings.lessonNew} new phrases, one sentence pattern and a short chat. If reviews pile up, new phrases slow down until you catch up. Tap any section to make it your next lesson.</p>`
+  <p class="small muted">An island is 20 to 30 sentences on one topic, about a week each. About 15 minutes a day: reviews, ${S.settings.lessonNew} new phrases, one sentence pattern and a short chat. If reviews pile up, new phrases slow down until you catch up. Tap any section to make it your next lesson.</p>`
   : `<div class="card" style="margin-top:16px">
     <h3 style="margin-top:0">Free study</h3>
     <p class="small muted" style="margin-top:0">The guided course is off. Turn it on in Settings to get a planned 15-minute lesson every day.</p>
@@ -1666,6 +1672,7 @@ function renderHome(v){
   $$("[data-go]", v).forEach(b => b.onclick = () => go(b.dataset.go));
   wireCourseCard(v);
   $("#setGuided").onchange = e => { S.settings.guided = e.target.checked; save(); render(); };
+  if ($("#shadowGo")) $("#shadowGo").onclick = () => { Object.assign(S.settings, { lSet: "shadow", lRepeats: 1, lEcho: 0, wSet: "shadow", wContent: "it", wReps: 3, wPause: "none" }); L.key = ""; L.i = 0; save(); toast("Set up for shadowing: speak along with the voice"); go("ascolto"); };
   if ($("#swapGo")) $("#swapGo").onclick = () => { P.mode = "swap"; go("parla"); };
   if ($("#setGoal")) $("#setGoal").onchange = e => { S.settings.weekGoal = +e.target.value; save(); render(); };
   $("#setLessonNew").onchange = e => { S.settings.lessonNew = +e.target.value; save(); render(); };
@@ -2045,7 +2052,7 @@ function renderListen(v){
   const s = S.settings, list = listenList();
   v.innerHTML = `
   <h2>Ascolto</h2>
-  <p class="sub">Listen and <b>repeat each phrase out loud in the pause</b> (shadowing).</p>
+  <p class="sub">Listen and <b>speak along with the voice</b> (shadowing), or turn on a pause and repeat after it.</p>
   ${walkHtml()}
   <div class="card">
     <div class="controls">
@@ -2351,7 +2358,7 @@ function renderLibrary(v){
 }
 
 /* ---------- CREATE (AI topics) ---------- */
-let G = { topic: "", n: 20, busy: false, result: null, keep: {}, addTo: "" };
+let G = { mine: "", topic: "", n: 20, busy: false, result: null, keep: {}, addTo: "" };
 const IDEAS = ["Food and cooking chat", "Ordering at a restaurant in Sicily", "Shopping at the market", "Talking about the weather", "Making plans with friends", "At the doctor's or pharmacy", "Travel: trains, hotels, directions", "Talking about family", "Phone calls and messages", "Compliments and feelings"];
 function genPrompt(){
   const existing = allPhrases().map(p => p.it);
@@ -2367,12 +2374,22 @@ Guidelines:
 Return JSON only, no other text:
 {"title":"Italian title (English title)","groups":[{"name":"Italian name (English name)","phrases":[{"it":"...","en":"..."}]}]}`;
 }
-async function generate(){
+/* His own sentences, in his words: the AI only translates them. */
+function minePrompt(){
+  return `Translate Conor's own sentences into natural, everyday spoken Italian, the way an Italian would really say them. Do not add, drop, merge or embellish sentences.
+${ABOUT}
+Conor is a man and Silvia is a woman, so make agreements match. Keep it as simple as the meaning allows (A1 to A2). In "en", keep his sentence, only fixing typos.
+Sentences, one per line:
+${G.mine.trim()}
+Return JSON only, no other text:
+{"title":"short Italian title (English title)","groups":[{"name":"","phrases":[{"it":"...","en":"..."}]}]}`;
+}
+async function generate(mine){
   if (!hasKey()){ toast(aiError({ code: "no_key" })); return; }
-  if (!G.topic.trim() && !G.addTo){ toast("Type a topic first"); return; }
+  if (mine === true ? !G.mine.trim() : (!G.topic.trim() && !G.addTo)){ toast(mine === true ? "Write a sentence first" : "Type a topic first"); return; }
   G.busy = true; G.result = null; render();
   try {
-    const r = await ai(genPrompt(), 4000);
+    const r = await ai(mine === true ? minePrompt() : genPrompt(), 4000);
     const j = parseJSON(r.text);
     if (!j || !Array.isArray(j.groups)) throw { code: "parse", message: "Unexpected answer, try again" };
     const have = new Set(allPhrases().map(p => p.id));
@@ -2393,7 +2410,7 @@ function saveGenerated(){
   for (const it of items) if (!have.has(it.id)){ t.phrases.push(it); have.add(it.id); }
   save();
   toast(items.length + " phrases added to “" + t.name + "”");
-  G = { topic: "", n: G.n, busy: false, result: null, keep: {}, addTo: "" };
+  G = { mine: "", topic: "", n: G.n, busy: false, result: null, keep: {}, addTo: "" };
   render();
 }
 function renderCreate(v){
@@ -2414,6 +2431,13 @@ function renderCreate(v){
       <button class="btn primary" id="gGo" ${G.busy || !hasKey() ? "disabled" : ""}>${G.busy ? "Writing phrases…" : "✨ Generate"}</button>
     </div>
   </div>
+  <div class="card" style="margin-top:12px">
+    <b>Write your own island</b>
+    <p class="small muted" style="margin:4px 0 10px">Had a chat you couldn't have in Italian? Write what you wanted to say, in English, one sentence per line. Aim for 20 to 30 on one situation.</p>
+    <textarea id="gMine" style="width:100%;min-height:110px" placeholder="I went for a run before work&#10;Can we call your mum tonight?">${esc(G.mine)}</textarea>
+    <div class="row end" style="margin-top:10px"><button class="btn primary" id="gMineGo" ${G.busy || !hasKey() ? "disabled" : ""}>${G.busy ? "Translating…" : "Turn into Italian"}</button></div>
+    <p class="small muted" style="margin:8px 0 0">AI does the translating, so get Silvia to check it before you learn it.</p>
+  </div>
   ${res ? `<div class="card" style="margin-top:12px">
     <div class="row"><div class="sechead" style="margin:0">${esc(res.title || G.topic)}</div><span class="spacer"></span><button class="btn sm" id="gAll">${nKeep ? "Untick all" : "Tick all"}</button></div>
     ${res.groups.map(g => `<div class="subhead">${esc(g.name || "")}</div>` + g.phrases.map(x => `<label class="gen-item"><input type="checkbox" data-k="${x.id}" ${G.keep[x.id] ? "checked" : ""}><div style="flex:1"><div style="font-weight:500">${esc(x.it)}</div><div class="small muted">${esc(x.en)}</div></div><button class="btn ghost sm" data-say="${esc(x.it)}" type="button">🔊</button></label>`).join("")).join("")}
@@ -2429,12 +2453,14 @@ function renderCreate(v){
   $$("[data-idea]", v).forEach(b => b.onclick = () => { G.topic = b.dataset.idea; render(); });
   if ($("#gCancelMore")) $("#gCancelMore").onclick = e => { e.preventDefault(); G.addTo = ""; render(); };
   $("#gN").onchange = e => G.n = +e.target.value;
-  $("#gGo").onclick = generate;
+  $("#gGo").onclick = () => generate();
+  $("#gMine").oninput = e => G.mine = e.target.value;
+  $("#gMineGo").onclick = () => generate(true);
   if (res){
     $$("[data-k]", v).forEach(c => c.onchange = () => { G.keep[c.dataset.k] = c.checked; const n = Object.values(G.keep).filter(Boolean).length; $("#gSave").textContent = "Add " + n + " phrase" + (n === 1 ? "" : "s"); });
     $$("[data-say]", v).forEach(b => b.onclick = e => { e.preventDefault(); say(b.dataset.say); });
     $("#gAll").onclick = () => { const on = !nKeep; Object.keys(G.keep).forEach(k => G.keep[k] = on); render(); };
-    $("#gRedo").onclick = generate;
+    $("#gRedo").onclick = () => generate(!!G.mine.trim() && !G.topic.trim());
     $("#gSave").onclick = saveGenerated;
   }
   $$("[data-listen]", v).forEach(b => b.onclick = () => { const t = S.topics.find(x => x.id === b.dataset.listen); if (!t) return; S.settings.lSet = t.name; L.key = ""; L.i = 0; save(); go("ascolto"); });
@@ -2457,10 +2483,25 @@ function courseState(){
   if (c.session === undefined) c.session = null;
   return c;
 }
-function units(){ const order = UNIT_ORDER.filter(u => SECTIONS.includes(u)); for (const s of sectionsAll()) if (s !== SWAP_SEC && !order.includes(s)) order.push(s); return order; }
-function unitPhrases(u){ const seen = new Set(); return allPhrases().filter(p => p.sec === u && !seen.has(p.id) && seen.add(p.id)); }
+/* Long sections are split into islands of about 20 to 30 sentences, so one takes about a week. */
+const ISLANDS = {}, ISLAND_OF = {};
+(function split(){
+  for (const sec of SECTIONS){
+    if (sec === SWAP_SEC) continue;
+    const seen = new Set(), ps = BASE.filter(p => p.sec === sec && !seen.has(p.id) && seen.add(p.id)), runs = [];
+    for (const p of ps){ const l = runs[runs.length - 1]; if (l && l[0].sub === p.sub && l.length < 26) l.push(p); else runs.push([p]); }
+    const parts = [];
+    for (const g of runs){ const l = parts[parts.length - 1]; if (l && l.length + g.length <= 30) l.push(...g); else parts.push(g.slice()); }
+    if (parts.length > 1 && parts[parts.length - 1].length < 10) parts[parts.length - 2].push(...parts.pop());
+    ISLANDS[sec] = parts.map((x, i) => { const name = parts.length > 1 ? `${sec} · ${i + 1} of ${parts.length}` : sec; ISLAND_OF[name] = { sec, ids: x.map(p => p.id) }; return name; });
+  }
+})();
+function units(){ const order = UNIT_ORDER.filter(u => SECTIONS.includes(u)); for (const s of sectionsAll()) if (s !== SWAP_SEC && !order.includes(s)) order.push(s); return order.flatMap(s => ISLANDS[s] || [s]); }
+function isChecked(u){ const c = courseState(); return !!(c.checked[u] || (ISLAND_OF[u] && c.checked[ISLAND_OF[u].sec])); }
+function unitPhrases(u){ if (ISLAND_OF[u]) return ISLAND_OF[u].ids.map(byId).filter(Boolean); const seen = new Set(); return allPhrases().filter(p => p.sec === u && !seen.has(p.id) && seen.add(p.id)); }
 function currentUnit(){
   const c = courseState();
+  if (c.focus && ISLANDS[c.focus] && !ISLAND_OF[c.focus]) c.focus = ISLANDS[c.focus].find(u => unitPhrases(u).some(p => !S.cards[p.id])) || ISLANDS[c.focus][0]; // section chosen before islands existed
   if (c.focus){
     const ps = unitPhrases(c.focus);
     if (ps.length && units().includes(c.focus)) return { u: c.focus, mode: ps.some(p => !S.cards[p.id]) ? "new" : "check", ps, chosen: true };
@@ -2473,7 +2514,7 @@ function nextInOrder(){
   for (const u of units()){
     const ps = unitPhrases(u); if (!ps.length) continue;
     if (ps.some(p => !S.cards[p.id])) return { u, mode: "new", ps };
-    if (!c.checked[u]) return { u, mode: "check", ps };
+    if (!isChecked(u)) return { u, mode: "check", ps };
   }
   return null;
 }
@@ -2481,7 +2522,7 @@ function unitStatus(u){
   const c = courseState(), ps = unitPhrases(u);
   const intro = ps.filter(p => S.cards[p.id]).length;
   const learned = ps.filter(p => S.cards[p.id] && S.cards[p.id].s === "review").length;
-  return { total: ps.length, intro, learned, done: !!c.checked[u] };
+  return { total: ps.length, intro, learned, done: isChecked(u) };
 }
 function roleFor(u){
   if (/genitori/i.test(u)) return "Silvia's mum (her dad sometimes chips in). They are on a video call from Italy and speak to Conor with tu";
@@ -2538,7 +2579,7 @@ function buildSession(kind){
 const STEP_NAMES = { review: "Warm-up review", learn: "Learn today's phrases", drill: "Do you still have them?", listen: "Listen & repeat", reverse: "Understand them", quiz: "Unit test", swap: "Change the sentence", speak: "Speak", mission: "Today's mission" };
 const STEP_HELP = {
   review: "Phrases due today. See the English, say the Italian out loud, then rate yourself.",
-  learn: "Meet today's new phrases. Listen, say it once, then hide it and say it from memory.",
+  learn: "Meet today's new phrases. Shadow it: speak along with the voice, at the same time, 5 times. Then hide it and say it from memory.",
   drill: "The new ones again, now you've had a break from them. Phrases you miss come back until you get them.",
   listen: "Keep the screen on. Repeat each phrase out loud in the pause.",
   reverse: "See the Italian. Say what it means in English.",
@@ -2547,7 +2588,7 @@ const STEP_HELP = {
   speak: "Use the phrases in a real conversation.",
   mission: "Take them off the screen and into real life."
 };
-function estMins(st){ const n = st.ids.length; return Math.max(1, Math.round({ review: n * 0.15, learn: n * 0.5, drill: n * 0.3, listen: n * (st.reps === 1 ? 0.2 : 0.35), reverse: n * 0.2, quiz: n * 0.15, swap: 4, speak: 4, mission: 1 }[st.k] || 1)); }
+function estMins(st){ const n = st.ids.length; return Math.max(1, Math.round({ review: n * 0.15, learn: n * 0.6, drill: n * 0.3, listen: n * (st.reps === 1 ? 0.2 : 0.35), reverse: n * 0.2, quiz: n * 0.15, swap: 4, speak: 4, mission: 1 }[st.k] || 1)); }
 function sessionMins(ss){ return ss.steps.reduce((a, s) => a + estMins(s), 0); }
 function startLesson(kind){
   const c = courseState();
@@ -2623,13 +2664,13 @@ function renderLesson(v){
   if (!st){ finishLesson(); return; }
   const title = ss.kind === "mini" ? "Busy-day review" : ss.kind === "quick" ? "Short session" : ss.mode === "check" ? `Day ${ss.day} · Unit test` : ss.mode === "free" ? `Day ${ss.day} · Mixed practice` : `Day ${ss.day}`;
   v.innerHTML = `
-  <div class="row" style="margin-top:12px"><button class="btn sm" id="lsMenu">‹ Menu</button><b>${esc(title)}</b>${ss.unit ? `<span class="small muted">${esc(ss.unit)}</span>` : ""}<span class="spacer"></span><span class="small muted" id="lTimer"></span></div>
+  <div class="row" style="margin-top:12px;flex-wrap:nowrap;white-space:nowrap"><button class="btn sm" id="lsMenu" style="flex:none">‹ Menu</button><b>${esc(title)}</b>${ss.unit ? `<span class="small muted" style="overflow:hidden;text-overflow:ellipsis;min-width:0">${esc(ss.unit.replace(/\s*\(.*?\)/, ""))}</span>` : ""}<span class="spacer"></span><span class="small muted" style="flex:none" id="lTimer"></span></div>
   <div class="row" style="gap:4px;margin:10px 0 4px">${ss.steps.map((s, i) => `<div style="flex:1;height:6px;border-radius:99px;background:${i < ss.i ? "var(--olive)" : i === ss.i ? "var(--terra)" : "var(--line)"}"></div>`).join("")}</div>
   <h2 style="margin-top:14px">${ss.i + 1}. ${STEP_NAMES[st.k]}</h2>
   <p class="sub">${STEP_HELP[st.k]} <span class="muted">(about ${estMins(st)} min)</span></p>
   <div id="lsBody"></div>
   <div id="lsEnough"></div><p class="center small muted" style="margin-top:22px">Tap ‹ Menu any time. Your place is saved and the timer stops.</p>`;
-  $("#lsMenu").onclick = () => { stopLs(); stopSpeech(); save(); go("oggi"); };
+  $("#lsMenu").onclick = () => { shTok++; stopLs(); stopSpeech(); save(); go("oggi"); };
   clearInterval(lsTimer);
   const tick = () => { const el = $("#lTimer"); if (!el){ clearInterval(lsTimer); return; } countActive(ss); const s = Math.floor(ss.active || 0); el.textContent = (isIdle() ? "⏸ paused " : "⏱ ") + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
     const en = $("#lsEnough"); if (en && !en.firstChild && s >= 900 && ss.kind === "full" && ss.i < ss.steps.length){ en.innerHTML = `<button class="btn big" style="width:100%;margin-top:16px">That's your 15 minutes · Finish for today ✓</button>`; en.firstChild.onclick = () => { stopSpeech(); finishLesson(); }; } };
@@ -2657,9 +2698,9 @@ function lsCard(body, st, dirMode, rateMode){
     ? `<div class="small muted">How do you say…</div><div class="prompt">${esc(p.en)}</div>`
     : `<div class="small muted">What does this mean?</div><div class="prompt">${esc(p.it)}</div><div class="row" style="margin-top:6px"><button class="btn sm" id="lsPlayQ">🔊 Play</button></div>`;
   const back = dir === "en-it" ? `<div class="answer">${esc(p.it)}</div>` : `<div class="answer">${esc(p.en)}</div>`;
-  const buttons = rateMode === "srs"
+  const buttons = (rateMode === "srs"
     ? `<div class="rate">${[["Again",1],["Hard",2],["Good",3],["Easy",4]].map(([l, r]) => `<button class="r${r}" data-r="${r}"><b>${l}</b><span>${fmtIvl(schedule(c, r, now).due - now)}</span></button>`).join("")}</div>`
-    : `<div class="row" style="margin-top:16px"><button class="btn big" id="lsMiss" style="flex:1">✗ Missed it</button><button class="btn primary big" id="lsGot" style="flex:1">✓ Got it</button></div>`;
+    : `<div class="row" style="margin-top:16px"><button class="btn big" id="lsMiss" style="flex:1">✗ Missed it</button><button class="btn primary big" id="lsGot" style="flex:1">✓ Got it</button></div>`) + `<p class="small muted center" style="margin:12px 0 0">Missed it? Say the right version 3 times before you move on.</p>`;
   body.innerHTML = `<div class="small muted center">${st.q.length} to go</div>
   <div class="card" style="margin-top:8px">${front}
   ${rev ? `<hr style="border:0;border-top:1px solid var(--line);margin:16px 0">${back}
@@ -2689,6 +2730,19 @@ function lsCard(body, st, dirMode, rateMode){
     };
   }
 }
+/* Back-to-back repeats with no gap: he speaks along instead of waiting for a turn. */
+let shTok = 0;
+async function shadow(text, n, rate){
+  stopListen(); stopSpeech(); const tok = ++shTok;
+  for (let i = 1; i <= n; i++){
+    const el = $("#shDots"); if (tok !== shTok || !el) return;
+    el.textContent = "Speak along · " + "●".repeat(i) + "○".repeat(n - i);
+    try { await speak(text, rate); } catch(e){ if (tok === shTok && $("#shDots")) $("#shDots").textContent = ""; return; }
+    if (tok !== shTok) return;
+    await sleep(150);
+  }
+  if ($("#shDots")) $("#shDots").textContent = "✓ Now hide it";
+}
 function lsLearn(body, st){
   st.j = st.j || 0;
   if (st.j >= st.ids.length){ stepDone(); return; }
@@ -2700,19 +2754,20 @@ function lsLearn(body, st){
     ${p.sub ? `<div class="subhead" style="margin-top:0">${esc(p.sub)}</div>` : ""}
     ${hide && !back ? `<div class="small muted">Now from memory</div><div class="prompt">${esc(p.en)}</div>`
     : `<div class="answer" style="font-size:30px">${esc(p.it)}</div><div class="en" style="margin-top:6px">${esc(p.en)}</div>
-    <div class="row" style="justify-content:center;margin-top:18px"><button class="btn" id="lnPlay">🔊 Listen</button><button class="btn" id="lnSlow">🐢 Slow</button>${hasKey() ? `<button class="btn" id="explBtn">💡 Explain</button>` : ""}</div>
+    ${hide ? "" : `<div class="small muted" id="shDots" style="margin-top:14px;min-height:22px"></div>`}
+    <div class="row" style="justify-content:center;margin-top:12px"><button class="btn" id="lnPlay">${hide ? "🔊 Listen" : "🔁 Shadow 5×"}</button><button class="btn" id="lnSlow">🐢 Slow</button>${hasKey() ? `<button class="btn" id="explBtn">💡 Explain</button>` : ""}</div>
     ${S.explain[p.id] ? `<div class="explain" style="text-align:left">${esc(S.explain[p.id])}</div>` : ""}`}
   </div>
-  ${!hide ? `<button class="btn primary big" id="lnHide" style="width:100%;margin-top:12px">Said it once · Hide it</button>`
+  ${!hide ? `<button class="btn primary big" id="lnHide" style="width:100%;margin-top:12px">Hide it · Say it from memory</button>`
   : !back ? `<button class="btn primary big" id="lnRev" style="width:100%;margin-top:12px">I've said it · Check</button>`
   : `<div class="row" style="margin-top:12px"><button class="btn big" id="lnAgain" style="flex:1">Once more</button><button class="btn primary big" id="lnNext" style="flex:1">Got it · Next →</button></div>`}`;
-  if ($("#lnPlay")){ $("#lnPlay").onclick = () => say(p.it); $("#lnSlow").onclick = () => say(p.it, 0.75); }
+  if ($("#lnPlay")){ $("#lnPlay").onclick = () => hide ? say(p.it) : shadow(p.it, 5); $("#lnSlow").onclick = () => hide ? say(p.it, 0.75) : shadow(p.it, 2, 0.75); }
   if ($("#explBtn")) $("#explBtn").onclick = () => explain(p, () => { if (view === "lezione") render(); });
-  if ($("#lnHide")) $("#lnHide").onclick = () => { stopSpeech(); st.hide = true; save(); render(); };
+  if ($("#lnHide")) $("#lnHide").onclick = () => { shTok++; stopSpeech(); st.hide = true; save(); render(); };
   if ($("#lnRev")) $("#lnRev").onclick = () => { st.rev = true; save(); render(); say(p.it); };
-  if ($("#lnAgain")) $("#lnAgain").onclick = () => { st.hide = st.rev = false; save(); render(); say(p.it); };
-  if ($("#lnNext")) $("#lnNext").onclick = () => { stopSpeech(); st.j++; st.hide = st.rev = false; save(); if (st.j >= st.ids.length){ stepDone(); return; } render(); const np = byId(st.ids[st.j]); if (np) say(np.it); };
-  if (!hide && st.j === 0 && !st.autoplayed){ st.autoplayed = true; say(p.it); }
+  if ($("#lnAgain")) $("#lnAgain").onclick = () => { st.hide = st.rev = false; save(); render(); shadow(p.it, 5); };
+  if ($("#lnNext")) $("#lnNext").onclick = () => { stopSpeech(); st.j++; st.hide = st.rev = false; save(); if (st.j >= st.ids.length){ stepDone(); return; } render(); const np = byId(st.ids[st.j]); if (np) shadow(np.it, 5); };
+  if (!hide && st.j === 0 && !st.autoplayed){ st.autoplayed = true; shadow(p.it, 5); }
 }
 function lsListen(body, st){
   st.pos = st.pos || 0;
@@ -2782,7 +2837,7 @@ function chooseUnit(u){
 function unitPicker(cu){
   const c = courseState(), def = nextInOrder();
   const opts = units().filter(u => unitPhrases(u).length).map(u => { const st = unitStatus(u); const tag = st.done ? " ✅" : st.intro === st.total ? " (test due)" : st.intro ? ` (${st.intro}/${st.total})` : ""; return `<option value="${esc(u)}" ${c.focus === u ? "selected" : ""}>${esc(u)}${tag}</option>`; }).join("");
-  return `<label class="f" style="margin:0 0 12px">Section
+  return `<label class="f" style="margin:0 0 12px">Island (topic)
     <select id="unitPick"><option value="" ${c.focus ? "" : "selected"}>Next in course order${def ? ": " + esc(def.u) : ""}</option>${opts}</select></label>`;
 }
 function courseCard(){
@@ -2811,7 +2866,7 @@ function courseCard(){
   } else {
     const preview = buildSession("full");
     const kindTxt = !cu ? "Course complete: mixed practice of everything" : cu.mode === "check" ? `Unit test: ${esc(cu.u)}` : `${esc(cu.u)} · ${preview.newIds.length ? preview.newIds.length + " new phrases" : "catching up on reviews, no new phrases today"}`;
-    main = `<div class="small muted">Day ${c.day}${cu ? ` · Unit ${us.indexOf(cu.u) + 1} of ${us.length}` : ""}</div>
+    main = `<div class="small muted">Day ${c.day}${cu ? ` · Island ${us.indexOf(cu.u) + 1} of ${us.length}` : ""}</div>
       <h2 style="margin:4px 0 2px">Today's lesson</h2>
       <p class="sub">${kindTxt}. About ${sessionMins(preview)} minutes.</p>
       ${unitPicker(cu)}
@@ -2864,7 +2919,7 @@ function lsSwap(body, st, done){
     $("#swGo").onclick = () => { st.met = 1; st.q = pt.items.slice(1).map(x => x.id); save(); render(); };
     return;
   }
-  const btns = `<div class="row" style="margin-top:16px"><button class="btn big" id="swMiss" style="flex:1">✗ Missed it</button><button class="btn primary big" id="swGot" style="flex:1">✓ Got it</button></div>`;
+  const btns = `<div class="row" style="margin-top:16px"><button class="btn big" id="swMiss" style="flex:1">✗ Missed it</button><button class="btn primary big" id="swGot" style="flex:1">✓ Got it</button></div><p class="small muted center" style="margin:12px 0 0">Missed it? Say the right version 3 times before you move on.</p>`;
   const answer = (x, next) => {
     const rate = ok => { noteRecall(x, ok); if (!ok) swapMiss(x); S.days[today()] = (S.days[today()] || 0) + 1; st.rev = false; stopSpeech(); next(ok); save(); render(); window.scrollTo(0, 0); };
     if (!st.rev){ $("#swRev").onclick = () => { st.rev = true; save(); render(); say(x.it); }; return; }
@@ -2951,7 +3006,7 @@ function todayProof(){
 function proofHtml(){
   return todayProof() ? `<div style="margin-top:14px"><img id="proofImg" alt="Today's proof card for Silvia" style="display:block;width:100%;max-width:340px;margin:0 auto;border-radius:12px;border:1px solid var(--line);aspect-ratio:4/5">
     <button class="btn primary big" id="proofShare" style="width:100%;margin-top:12px" disabled>📤 Send proof to Silvia</button>
-    <p class="center small muted" style="margin:8px 0 0">Then send her a voice note answering one of the questions.</p></div>` : "";
+    <p class="center small muted" style="margin:8px 0 0">${courseState().history.some(h => h.date === today() && h.mode === "check") ? "You finished an island. Send her a one-minute voice note about that topic, no notes." : "Then send her a voice note answering one of the questions."}</p></div>` : "";
 }
 function drawProof(p){
   const W = 1080, H = 1350, c = document.createElement("canvas"); c.width = W; c.height = H;
