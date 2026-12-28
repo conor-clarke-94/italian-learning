@@ -927,7 +927,7 @@ C'era tanto traffico. | There was lots of traffic.
 
 <script>
 "use strict";
-const APP_VERSION = "v10 (29 Dec 2026)";
+const APP_VERSION = "v11 (29 Dec 2026)";
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -978,7 +978,7 @@ const DEFAULT_SETTINGS = {
   newPerDay: 15, newFrom: "all", dir: "en-it", autoplay: true, rate: 0.95,
   engine: "browser", voiceName: "", model: "claude-sonnet-5-5",
   lSet: "all", lRepeats: 3, lEcho: 1, lShow: "both", lShuffle: false, lLoop: true,
-  sSet: "learning", sHide: false, guided: true, lessonNew: 12, weekGoal: 5, silentPlay: false, appMic: false, chatVoice: true,
+  sSet: "learning", sHide: false, guided: true, lessonNew: 5, weekGoal: 5, silentPlay: false, appMic: false, chatVoice: true,
   recProvider: "google", recItVoice: "it-IT-Chirp3-HD-Aoede", recEnVoice: "en-GB-Chirp3-HD-Aoede", recOaVoice: "coral", recUse: true,
   wSet: "", wContent: "it-en", wReps: 2, wPause: "normal", wShuffle: false, wRate: 1, wLoop: false
 };
@@ -1033,7 +1033,7 @@ function mergeState(o){
   const hist = [...(ca.history || []), ...(cb.history || [])].filter((h, i, arr) => arr.findIndex(x => x.date === h.date && x.day === h.day && x.mode === h.mode) === i).sort((a, b) => (a.date > b.date ? 1 : -1));
   const course = { ...lead, checked: { ...(ca.checked || {}), ...(cb.checked || {}) }, history: hist, lastDone: [ca.lastDone || "", cb.lastDone || ""].sort().pop(), pats: maxMap(ca.pats, cb.pats), justDone: null };
   if (course.lastDone === today() && course.session && course.session.date === today()) course.session = null;
-  S = { ...A, cards, topics, custom, course,
+  S = { ...A, fmt: 11, cards, topics, custom, course,
     stars: { ...(o.stars || {}), ...(A.stars || {}) }, explain: { ...(o.explain || {}), ...(A.explain || {}) },
     days: maxMap(A.days, o.days), newLog: maxMap(A.newLog, o.newLog), speak: maxMap(A.speak, o.speak) };
 }
@@ -1462,7 +1462,7 @@ function schedule(c, r, now = Date.now()){
     else {
       let iv;
       if (r === 2){ iv = c.ivl * 1.2; c.ease = Math.max(1.3, c.ease - 0.15); }
-      else if (r === 3){ iv = c.ivl * c.ease; }
+      else if (r === 3){ iv = Math.max(3, c.ivl * c.ease); }
       else { iv = c.ivl * c.ease * 1.3; c.ease = Math.min(3.2, c.ease + 0.15); }
       iv = Math.max(c.ivl + 1, Math.round(iv * (0.95 + Math.random() * 0.1)));
       c.ivl = Math.min(iv, 365); c.due = now + c.ivl * DAY;
@@ -1596,10 +1596,10 @@ function renderHome(v){
   </div>
   <h3>Your course</h3>
   <div class="card" style="padding:6px 16px">${cc.map}</div>
-  <p class="small muted">One section at a time: about ${S.settings.lessonNew} new phrases a day, then a unit test day. Tap any section to make it your next lesson.</p>`
+  <p class="small muted">About 15 minutes: reviews, ${S.settings.lessonNew} new phrases, one sentence pattern and a short chat. If reviews pile up, new phrases slow down until you catch up. Tap any section to make it your next lesson.</p>`
   : `<div class="card" style="margin-top:16px">
     <h3 style="margin-top:0">Free study</h3>
-    <p class="small muted" style="margin-top:0">The guided course is off. Turn it on in Settings to get a planned 30-minute lesson every day.</p>
+    <p class="small muted" style="margin-top:0">The guided course is off. Turn it on in Settings to get a planned 15-minute lesson every day.</p>
     <div class="row">
       <button class="btn primary big" data-go="ripasso">${due + q.fresh.length ? "Start review (" + (due + q.fresh.length) + ")" : "Review"}</button>
       <button class="btn big" data-go="ascolto">🎧 Listen</button>
@@ -1613,7 +1613,7 @@ function renderHome(v){
     <label class="chk" style="margin-bottom:12px"><input type="checkbox" id="setGuided" ${s.guided?"checked":""}> <span><b>Guided course</b>: a planned daily lesson, one section at a time (recommended)</span></label>
     <div class="controls">
       <label class="f">New phrases per lesson
-        <select id="setLessonNew">${[8,10,12,15].map(n => `<option ${s.lessonNew===n?"selected":""}>${n}</option>`).join("")}</select></label>
+        <select id="setLessonNew">${[3,5,8,10,12].map(n => `<option ${s.lessonNew===n?"selected":""}>${n}</option>`).join("")}</select></label>
       ${s.guided ? "" : `<label class="f">New per day
         <select id="setNew">${[5,10,15,20,25,30,40].map(n => `<option ${s.newPerDay===n?"selected":""}>${n}</option>`).join("")}</select></label>
       <label class="f">Take new phrases from
@@ -2491,8 +2491,12 @@ function roleFor(u){
 function dueIds(exclude){
   const eod = endOfToday(), ex = new Set(exclude || []);
   return uniquePhrases().filter(p => { const k = S.cards[p.id]; return k && k.due <= eod && !ex.has(p.id); })
-    .sort((a, b) => S.cards[a.id].due - S.cards[b.id].due).slice(0, 60).map(p => p.id);
+    .sort((a, b) => late(b) - late(a)).slice(0, 60).map(p => p.id);
 }
+/* How late a phrase is for its own interval: yesterday's phrase, one day late, matters more than an old one. */
+function late(p){ const c = S.cards[p.id]; return (endOfToday() - c.due) / DAY / Math.max(0.5, c.s === "review" ? c.ivl : 0.5); }
+const REVIEW_CAP = 25;
+function newToday(){ const n = S.settings.lessonNew || 5, d = dueIds().length; return d > 55 ? 0 : d > 35 ? Math.min(n, 3) : n; }
 function pick(ids, n){ return shuffle(ids).slice(0, n); }
 function buildSession(kind){
   const c = courseState(), cu = currentUnit();
@@ -2502,53 +2506,48 @@ function buildSession(kind){
     steps = [{ k: "review", ids: dueIds() }];
   } else if (kind === "quick"){
     unit = null; mode = "quick";
-    steps = [{ k: "review", ids: dueIds().slice(0, 12) }, sw];
-    if (hasKey()) steps.push({ k: "speak", ids: sw.ids, need: 2, topic: `${pt.k} (${pt.en})` });
+    steps = [{ k: "review", ids: dueIds().slice(0, 10) }, sw];
   } else if (!cu){
     const all = uniquePhrases().filter(p => S.cards[p.id]).map(p => p.id);
-    steps = [{ k: "review", ids: dueIds() }, { k: "quiz", ids: pick(all, 25) }, sw, { k: "listen", ids: pick(all, 15) }, { k: "speak", ids: pick(all, 15), need: 6 }, { k: "mission", ids: pick(all, 3) }];
+    steps = [{ k: "review", ids: dueIds().slice(0, REVIEW_CAP) }, { k: "quiz", ids: pick(all, 12) }, sw, { k: "speak", ids: pick(all, 8), need: 3 }];
   } else if (cu.mode === "new"){
     const fresh = cu.ps.filter(p => !S.cards[p.id]);
-    const N = S.settings.lessonNew || 12;
-    newIds = (fresh.length <= N + 3 ? fresh : fresh.slice(0, N)).map(p => p.id);
-    const recent = cu.ps.filter(p => S.cards[p.id]).slice(-8).map(p => p.id);
+    const N = newToday(); // fewer new phrases while reviews are backed up
+    newIds = (N && fresh.length <= N + 2 ? fresh : fresh.slice(0, N)).map(p => p.id);
     steps = [
-      { k: "review", ids: dueIds(newIds) },
+      { k: "review", ids: dueIds(newIds).slice(0, REVIEW_CAP) },
       { k: "learn", ids: newIds },
-      { k: "drill", ids: newIds },
-      { k: "listen", ids: newIds.concat(recent) },
       sw,
-      { k: "speak", ids: newIds, need: 4 },
-      { k: "mission", ids: pick(newIds, 3) }
+      { k: "drill", ids: newIds }, // after the pattern on purpose: a gap makes the recall count
+      { k: "speak", ids: newIds.concat(pick(sw.ids, 4)), need: 3 }
     ];
   } else {
-    const ids = cu.ps.map(p => p.id);
+    // Unit test: the 20 shakiest phrases, not the whole section.
+    const weak = shuffle(cu.ps).sort((a, b) => ((S.cards[a.id] || {}).ivl || 0) - ((S.cards[b.id] || {}).ivl || 0)).slice(0, 20).map(p => p.id);
     steps = [
-      { k: "review", ids: dueIds(ids) },
-      { k: "quiz", ids: shuffle(ids) },
+      { k: "review", ids: dueIds(weak).slice(0, 10) },
+      { k: "quiz", ids: shuffle(weak) },
       sw,
-      { k: "listen", ids, reps: 1 },
-      { k: "speak", ids: pick(ids, 15), need: 6 },
-      { k: "mission", ids: pick(ids, 3) }
+      { k: "speak", ids: pick(weak, 8), need: 3 }
     ];
   }
   steps = steps.filter(s => s.ids.length || s.k === "speak");
   steps.forEach(s => { s.q = s.ids.slice(); });
-  return { date: today(), kind, day: c.day, unit, mode, steps, i: 0, started: Date.now(), newIds };
+  return { v: 11, date: today(), kind, day: c.day, unit, mode, steps, i: 0, started: Date.now(), newIds };
 }
-const STEP_NAMES = { review: "Warm-up review", learn: "Learn today's phrases", drill: "Practise them", listen: "Listen & repeat", reverse: "Understand them", quiz: "Unit test", swap: "Change the sentence", speak: "Speak", mission: "Today's mission" };
+const STEP_NAMES = { review: "Warm-up review", learn: "Learn today's phrases", drill: "Do you still have them?", listen: "Listen & repeat", reverse: "Understand them", quiz: "Unit test", swap: "Change the sentence", speak: "Speak", mission: "Today's mission" };
 const STEP_HELP = {
   review: "Phrases due today. See the English, say the Italian out loud, then rate yourself.",
-  learn: "Meet today's new phrases. Listen, then say each one out loud 3 times.",
-  drill: "Now recall them. Phrases you miss come back until you get them.",
+  learn: "Meet today's new phrases. Listen, say it once, then hide it and say it from memory.",
+  drill: "The new ones again, now you've had a break from them. Phrases you miss come back until you get them.",
   listen: "Keep the screen on. Repeat each phrase out loud in the pause.",
   reverse: "See the Italian. Say what it means in English.",
-  quiz: "Every phrase in this section, mixed up. Anything you miss goes back into your reviews.",
+  quiz: "The phrases you're least sure of in this section, mixed up. Anything you miss goes back into your reviews.",
   swap: "Keep the sentence, change a word or two. Then use it in a short conversation.",
   speak: "Use the phrases in a real conversation.",
   mission: "Take them off the screen and into real life."
 };
-function estMins(st){ const n = st.ids.length; return Math.max(1, Math.round({ review: n * 0.2, learn: n * 0.6, drill: n * 0.5, listen: n * (st.reps === 1 ? 0.2 : 0.35), reverse: n * 0.2, quiz: n * 0.15, swap: 5, speak: st.need <= 2 ? 3 : 6, mission: 1 }[st.k] || 1)); }
+function estMins(st){ const n = st.ids.length; return Math.max(1, Math.round({ review: n * 0.15, learn: n * 0.5, drill: n * 0.3, listen: n * (st.reps === 1 ? 0.2 : 0.35), reverse: n * 0.2, quiz: n * 0.15, swap: 4, speak: 4, mission: 1 }[st.k] || 1)); }
 function sessionMins(ss){ return ss.steps.reduce((a, s) => a + estMins(s), 0); }
 function startLesson(kind){
   const c = courseState();
@@ -2559,7 +2558,7 @@ function startLesson(kind){
   }
   if (c.session){
     const ss = c.session;
-    if (ss.date !== today()){ ss.date = today(); const st = ss.steps[ss.i]; if (st && st.k === "review"){ st.ids = dueIds(ss.newIds); st.q = st.ids.slice(); } }
+    if (ss.date !== today()){ ss.date = today(); const st = ss.steps[ss.i]; if (st && st.k === "review"){ st.ids = dueIds(ss.newIds).slice(0, REVIEW_CAP); st.q = st.ids.slice(); } }
   } else {
     c.session = buildSession(kind);
   }
@@ -2622,16 +2621,18 @@ function renderLesson(v){
   if (!ss){ v.innerHTML = ""; go("oggi"); return; }
   const st = ss.steps[ss.i];
   if (!st){ finishLesson(); return; }
-  const title = ss.kind === "mini" ? "Busy-day review" : ss.kind === "quick" ? "10-minute session" : ss.mode === "check" ? `Day ${ss.day} · Unit test` : ss.mode === "free" ? `Day ${ss.day} · Mixed practice` : `Day ${ss.day}`;
+  const title = ss.kind === "mini" ? "Busy-day review" : ss.kind === "quick" ? "Short session" : ss.mode === "check" ? `Day ${ss.day} · Unit test` : ss.mode === "free" ? `Day ${ss.day} · Mixed practice` : `Day ${ss.day}`;
   v.innerHTML = `
-  <div class="row" style="margin-top:16px"><b>${esc(title)}</b>${ss.unit ? `<span class="small muted">${esc(ss.unit)}</span>` : ""}<span class="spacer"></span><span class="small muted" id="lTimer"></span></div>
+  <div class="row" style="margin-top:12px"><button class="btn sm" id="lsMenu">‹ Menu</button><b>${esc(title)}</b>${ss.unit ? `<span class="small muted">${esc(ss.unit)}</span>` : ""}<span class="spacer"></span><span class="small muted" id="lTimer"></span></div>
   <div class="row" style="gap:4px;margin:10px 0 4px">${ss.steps.map((s, i) => `<div style="flex:1;height:6px;border-radius:99px;background:${i < ss.i ? "var(--olive)" : i === ss.i ? "var(--terra)" : "var(--line)"}"></div>`).join("")}</div>
   <h2 style="margin-top:14px">${ss.i + 1}. ${STEP_NAMES[st.k]}</h2>
   <p class="sub">${STEP_HELP[st.k]} <span class="muted">(about ${estMins(st)} min)</span></p>
   <div id="lsBody"></div>
-  <p class="center small" style="margin-top:22px"><a href="#oggi" class="muted">Save and leave. You can pick up where you left off.</a></p>`;
+  <div id="lsEnough"></div><p class="center small muted" style="margin-top:22px">Tap ‹ Menu any time. Your place is saved and the timer stops.</p>`;
+  $("#lsMenu").onclick = () => { stopLs(); stopSpeech(); save(); go("oggi"); };
   clearInterval(lsTimer);
-  const tick = () => { const el = $("#lTimer"); if (!el){ clearInterval(lsTimer); return; } countActive(ss); const s = Math.floor(ss.active || 0); el.textContent = "⏱ " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+  const tick = () => { const el = $("#lTimer"); if (!el){ clearInterval(lsTimer); return; } countActive(ss); const s = Math.floor(ss.active || 0); el.textContent = (isIdle() ? "⏸ paused " : "⏱ ") + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+    const en = $("#lsEnough"); if (en && !en.firstChild && s >= 900 && ss.kind === "full" && ss.i < ss.steps.length){ en.innerHTML = `<button class="btn big" style="width:100%;margin-top:16px">That's your 15 minutes · Finish for today ✓</button>`; en.firstChild.onclick = () => { stopSpeech(); finishLesson(); }; } };
   tick(); lsTimer = setInterval(tick, 1000);
   const body = $("#lsBody");
   if (st.k === "review") lsCard(body, st, "en-it", "srs");
@@ -2674,7 +2675,7 @@ function lsCard(body, st, dirMode, rateMode){
     $$(".rate button", body).forEach(b => b.onclick = () => {
       const r = +b.dataset.r; st.q.shift(); noteRecall(p, r >= 3);
       const was = S.cards[id]; if (!was) S.newLog[today()] = (S.newLog[today()] || 0) + 1;
-      S.cards[id] = schedule(was, r); S.days[today()] = (S.days[today()] || 0) + 1;
+      S.cards[id] = schedule(was, r); if (st.k === "drill" && r === 3 && S.cards[id].s === "learn") S.cards[id] = schedule(S.cards[id], 3); /* already recalled twice today: next seen tomorrow */ S.days[today()] = (S.days[today()] || 0) + 1;
       if (st.k === "drill"){ if (r <= 2) st.q.push(id); }
       else if (r === 1){ st.again = st.again || {}; if (!st.again[id]){ st.again[id] = 1; st.q.push(id); } }
       next();
@@ -2693,23 +2694,25 @@ function lsLearn(body, st){
   if (st.j >= st.ids.length){ stepDone(); return; }
   const p = byId(st.ids[st.j]);
   if (!p){ st.j++; save(); render(); return; }
-  st.heard = st.heard || {};
-  const canNext = st.heard[p.id] || engine() === null;
+  const hide = !!st.hide, back = !!st.rev;
   body.innerHTML = `<div class="small muted center">${st.j + 1} of ${st.ids.length}</div>
   <div class="card center" style="margin-top:8px;padding:26px 18px">
     ${p.sub ? `<div class="subhead" style="margin-top:0">${esc(p.sub)}</div>` : ""}
-    <div class="answer" style="font-size:30px">${esc(p.it)}</div>
-    <div class="en" style="margin-top:6px">${esc(p.en)}</div>
-    <div class="row" style="justify-content:center;margin-top:18px"><button class="btn primary" id="lnPlay">🔊 Listen</button><button class="btn" id="lnSlow">🐢 Slow</button>${hasKey() ? `<button class="btn" id="explBtn">💡 Explain</button>` : ""}</div>
-    ${S.explain[p.id] ? `<div class="explain" style="text-align:left">${esc(S.explain[p.id])}</div>` : ""}
-    <p class="small muted" style="margin:16px 0 0">Now say it out loud 3 times. Copy the rhythm.</p>
+    ${hide && !back ? `<div class="small muted">Now from memory</div><div class="prompt">${esc(p.en)}</div>`
+    : `<div class="answer" style="font-size:30px">${esc(p.it)}</div><div class="en" style="margin-top:6px">${esc(p.en)}</div>
+    <div class="row" style="justify-content:center;margin-top:18px"><button class="btn" id="lnPlay">🔊 Listen</button><button class="btn" id="lnSlow">🐢 Slow</button>${hasKey() ? `<button class="btn" id="explBtn">💡 Explain</button>` : ""}</div>
+    ${S.explain[p.id] ? `<div class="explain" style="text-align:left">${esc(S.explain[p.id])}</div>` : ""}`}
   </div>
-  <button class="btn primary big" id="lnNext" style="width:100%;margin-top:12px" ${canNext ? "" : "disabled"}>${canNext ? (st.j + 1 < st.ids.length ? "I've said it 3 times · Next →" : "Done · Next step →") : "Listen first"}</button>`;
-  const hear = rate => { st.heard[p.id] = 1; save(); say(p.it, rate); const b = $("#lnNext"); if (b && b.disabled){ b.disabled = false; b.textContent = st.j + 1 < st.ids.length ? "I've said it 3 times · Next →" : "Done · Next step →"; } };
-  $("#lnPlay").onclick = () => hear(); $("#lnSlow").onclick = () => hear(0.75);
+  ${!hide ? `<button class="btn primary big" id="lnHide" style="width:100%;margin-top:12px">Said it once · Hide it</button>`
+  : !back ? `<button class="btn primary big" id="lnRev" style="width:100%;margin-top:12px">I've said it · Check</button>`
+  : `<div class="row" style="margin-top:12px"><button class="btn big" id="lnAgain" style="flex:1">Once more</button><button class="btn primary big" id="lnNext" style="flex:1">Got it · Next →</button></div>`}`;
+  if ($("#lnPlay")){ $("#lnPlay").onclick = () => say(p.it); $("#lnSlow").onclick = () => say(p.it, 0.75); }
   if ($("#explBtn")) $("#explBtn").onclick = () => explain(p, () => { if (view === "lezione") render(); });
-  $("#lnNext").onclick = () => { st.j++; save(); if (st.j >= st.ids.length){ stepDone(); return; } render(); const np = byId(st.ids[st.j]); if (np){ st.heard[np.id] = 1; save(); say(np.it); const b = $("#lnNext"); if (b){ b.disabled = false; b.textContent = st.j + 1 < st.ids.length ? "I've said it 3 times · Next →" : "Done · Next step →"; } } };
-  if (st.j === 0 && !st.autoplayed){ st.autoplayed = true; }
+  if ($("#lnHide")) $("#lnHide").onclick = () => { stopSpeech(); st.hide = true; save(); render(); };
+  if ($("#lnRev")) $("#lnRev").onclick = () => { st.rev = true; save(); render(); say(p.it); };
+  if ($("#lnAgain")) $("#lnAgain").onclick = () => { st.hide = st.rev = false; save(); render(); say(p.it); };
+  if ($("#lnNext")) $("#lnNext").onclick = () => { stopSpeech(); st.j++; st.hide = st.rev = false; save(); if (st.j >= st.ids.length){ stepDone(); return; } render(); const np = byId(st.ids[st.j]); if (np) say(np.it); };
+  if (!hide && st.j === 0 && !st.autoplayed){ st.autoplayed = true; say(p.it); }
 }
 function lsListen(body, st){
   st.pos = st.pos || 0;
@@ -2789,7 +2792,7 @@ function courseCard(){
   if (c.justDone && (done || c.lastMini === today())){
     const j = c.justDone;
     main = `<div class="center" style="padding:6px 0 4px"><div style="font-size:42px">🎉</div>
-      <h2 style="margin:4px 0">${j.kind === "quick" ? "10-minute session done!" : j.kind === "mini" ? "Reviews done!" : `Day ${j.day} complete!`}</h2>
+      <h2 style="margin:4px 0">${j.kind === "quick" ? "Short session done!" : j.kind === "mini" ? "Reviews done!" : `Day ${j.day} complete!`}</h2>
       <p class="sub" style="margin:0 0 6px">${j.mins} minute${j.mins === 1 ? "" : "s"}. ${isShort(j) ? "That counts as today. The full lesson is still there if you want more." : `Day ${j.day + 1} unlocks tomorrow.`}</p></div>
       ${proofHtml()}
       ${isShort(j) ? (done ? "" : `<button class="btn" id="lessonGo" style="width:100%;margin-top:10px">${ss ? "Continue the full lesson" : "Do the full lesson too"}</button>`) : `<div class="small muted" style="margin:14px 0 4px">Tomorrow's section</div>${unitPicker(cu)}`}`;
@@ -2799,15 +2802,15 @@ function courseCard(){
       <div class="small muted" style="margin:14px 0 4px">Tomorrow's section</div>${unitPicker(cu)}`;
   } else if (ss){
     const st = ss.steps[ss.i];
-    main = `<div class="small muted">${ss.kind === "quick" ? "10-minute session" : ss.kind === "mini" ? "Busy-day review" : `Day ${ss.day}`}${ss.unit ? " · " + esc(ss.unit) : ""}</div>
+    main = `<div class="small muted">${ss.kind === "quick" ? "Short session" : ss.kind === "mini" ? "Busy-day review" : `Day ${ss.day}`}${ss.unit ? " · " + esc(ss.unit) : ""}</div>
       <h2 style="margin:4px 0 2px">Pick up where you left off</h2>
-      <p class="sub">Step ${ss.i + 1} of ${ss.steps.length}: ${st ? STEP_NAMES[st.k] : ""}</p>
+      <p class="sub">Step ${ss.i + 1} of ${ss.steps.length}: ${st ? STEP_NAMES[st.k] : ""} · ${Math.floor((ss.active || 0) / 60)} min done</p>
       <button class="btn primary big" id="lessonGo" style="width:100%">▶ Continue lesson</button>
       ${isShort(ss) ? "" : quickBtn()}
       ${!isShort(ss) ? `<details style="margin-top:12px"><summary class="small muted">Switch to a different section</summary><div style="margin-top:8px">${unitPicker(cu)}</div></details>` : ""}`;
   } else {
     const preview = buildSession("full");
-    const kindTxt = !cu ? "Course complete: mixed practice of everything" : cu.mode === "check" ? `Unit test: ${esc(cu.u)}` : `${esc(cu.u)} · ${preview.newIds.length} new phrases`;
+    const kindTxt = !cu ? "Course complete: mixed practice of everything" : cu.mode === "check" ? `Unit test: ${esc(cu.u)}` : `${esc(cu.u)} · ${preview.newIds.length ? preview.newIds.length + " new phrases" : "catching up on reviews, no new phrases today"}`;
     main = `<div class="small muted">Day ${c.day}${cu ? ` · Unit ${us.indexOf(cu.u) + 1} of ${us.length}` : ""}</div>
       <h2 style="margin:4px 0 2px">Today's lesson</h2>
       <p class="sub">${kindTxt}. About ${sessionMins(preview)} minutes.</p>
@@ -2880,11 +2883,11 @@ function lsSwap(body, st, done){
   }
   st.di = st.di || 0;
   const n = pt.talk.length / 2, over = st.di >= n;
-  const bubble = (t, hide) => t.me ? `<div class="msg me"><div class="it">${hide ? "…" : esc(t.it)}</div><div class="tr">${esc(t.en)}</div></div>` : `<div class="msg"><div class="small muted">${esc(t.who)}</div><div class="it">${esc(t.it)} <button class="btn ghost sm" data-say="${esc(t.it)}">🔊</button></div><div class="tr">${esc(t.en)}</div></div>`;
-  const shown = pt.talk.slice(0, over ? pt.talk.length : st.di * 2 + 1).map(t => bubble(t)).join("");
+  const bubble = (t, hide) => t.me ? `<div class="msg me">${hide ? `<details><summary>${esc(t.en)}</summary><div class="it">${esc(t.it)}</div></details>` : `<div class="it">${esc(t.it)}</div><div class="tr">${esc(t.en)}</div>`}</div>` : `<div class="msg"><div class="small muted">${esc(t.who)}</div><div class="it">${esc(t.it)} <button class="btn ghost sm" data-say="${esc(t.it)}">🔊</button></div>${hide ? "" : `<details class="tr"><summary class="small">What does it mean?</summary>${esc(t.en)}</details>`}</div>`;
+  const shown = pt.talk.slice(0, over ? pt.talk.length : st.di * 2 + 1).map(t => bubble(t, over)).join("");
   const me = over ? null : pt.talk[st.di * 2 + 1];
   body.innerHTML = `<h3 style="margin-top:0">Mini conversation</h3><div class="chat" style="margin-top:0">${shown}</div>
-    ${over ? `<div class="note">Now say your side once more, top to bottom, without stopping.</div><button class="btn primary big" id="swEnd" style="width:100%;margin-top:12px">Done →</button>`
+    ${over ? `<div class="note">Once more, a bit faster. Your Italian is hidden: say each line, and tap it only if you're stuck.</div><button class="btn primary big" id="swEnd" style="width:100%;margin-top:12px">Done →</button>`
     : `<div class="card"><div class="small muted">Your turn. Say</div><div class="prompt" style="font-size:24px">${esc(me.en)}</div>
       ${st.rev ? `<div class="answer" style="font-size:24px">${esc(me.it)}</div>${play}${btns}` : `<button class="btn primary big" id="swRev" style="width:100%;margin-top:14px">I've said it · Show answer</button>`}</div>`}`;
   $$("[data-say]", body).forEach(b => b.onclick = () => say(b.dataset.say));
@@ -2908,11 +2911,12 @@ function renderSwapList(body){
 /* ---------- ACCOUNTABILITY: active time, weekly goal, proof card ---------- */
 let lastTouch = Date.now(), lastTick = 0;
 for (const ev of ["pointerdown", "keydown", "input", "scroll"]) document.addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true, capture: true });
-/* Only time actually spent counts: screen on, and something tapped, played or typed in the last 90 seconds. */
+/* Only time actually spent counts: screen on, in the lesson, and something tapped, played or typed in the last 45 seconds. */
+function isIdle(){ return Date.now() - lastTouch >= 45000 && !LS.playing && !speaking; }
 function countActive(ss){
   const now = Date.now(), dt = (now - lastTick) / 1000; lastTick = now;
   if (dt <= 0 || dt > 3 || document.visibilityState !== "visible") return;
-  if (now - lastTouch < 90000 || LS.playing || speaking) ss.active = (ss.active || 0) + dt;
+  if (!isIdle()) ss.active = (ss.active || 0) + dt;
 }
 function noteRecall(p, ok){
   const ss = view === "lezione" && courseState().session; if (!ss) return;
@@ -2938,7 +2942,7 @@ function weekCard(){
   return `<h3>This week</h3><div class="card"><div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:4px">${w.map(x => `<div class="center small" style="flex:1"><div style="width:32px;height:32px;margin:0 auto 4px;border-radius:50%;line-height:30px;border:2px solid ${x.done ? "var(--olive)" : x.today ? "var(--terra)" : "var(--line)"};background:${x.done ? "var(--olive)" : "transparent"};color:var(--card);font-weight:700">${x.done ? "✓" : ""}</div><span class="${x.today ? "" : "muted"}">${x.l}</span></div>`).join("")}</div>
     <div class="row" style="margin-top:12px"><span><b>${n} of ${g}</b> days${n >= g ? " · goal reached 🎉" : ""}</span><span class="spacer"></span><label class="small muted">Goal <select id="setGoal" style="min-height:34px;padding:4px 8px">${[3,4,5,6,7].map(x => `<option value="${x}" ${x === g ? "selected" : ""}>${x} days</option>`).join("")}</select></label></div></div>`;
 }
-function quickBtn(){ return `<button class="btn big" id="quickGo" style="width:100%;margin-top:10px">⏱ Only got 10 minutes? Do the short one</button><p class="center small muted" style="margin:8px 0 0">It counts for today and gives you a card for Silvia.</p>`; }
+function quickBtn(){ return `<button class="btn big" id="quickGo" style="width:100%;margin-top:10px">Rough day? Do the 7-minute version</button><p class="center small muted" style="margin:8px 0 0">It counts for today and gives you a card for Silvia.</p>`; }
 function todayProof(){
   const hs = courseState().history.filter(h => h.date === today() && h.at); if (!hs.length) return null;
   const sum = k => hs.reduce((a, h) => a + (h[k] || 0), 0), last = hs.reduce((a, h) => h.at > a.at ? h : a);
@@ -2996,8 +3000,27 @@ function wireProof(v){
   };
 }
 
+/* One-off: move settings and any half-finished 30-minute lesson to the 15-minute format. */
+function upgrade11(){
+  if (S.fmt >= 11) return;
+  S.fmt = 11; S.settings.lessonNew = 5;
+  const c = courseState();
+  const trim = ss => {
+    if (!ss || ss.v >= 11 || ss.kind !== "full") return ss || null;
+    const learnAt = ss.steps.findIndex(x => x.k === "learn");
+    if (ss.i <= Math.max(0, learnAt)) return null; // nothing new met yet: rebuild it short
+    const before = ss.steps.slice(0, ss.i), rest = ss.steps.slice(ss.i).filter(x => !["listen", "reverse", "mission"].includes(x.k));
+    rest.forEach(x => { if (x.k === "quiz" && x.q) x.q = x.q.slice(0, 20); if (x.k === "speak") x.need = 3; });
+    if (!rest.length) return null;
+    return { ...ss, v: 11, steps: before.concat(rest) };
+  };
+  c.session = trim(c.session); c.paused = trim(c.paused);
+  save();
+}
+
 /* ---------- boot ---------- */
 applyState(loadLocal());
+upgrade11();
 document.addEventListener("focusin", e => { if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== "checkbox" && e.target.type !== "range") document.body.classList.add("typing"); });
 document.addEventListener("focusout", () => setTimeout(() => { const a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA)$/.test(a.tagName)) document.body.classList.remove("typing"); }, 50));
 try { if (!S.settings.silentPlay && navigator.audioSession) navigator.audioSession.type = "auto"; } catch(e){}
